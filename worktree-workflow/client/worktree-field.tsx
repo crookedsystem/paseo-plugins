@@ -25,7 +25,19 @@ export function WorktreeField({ theme }: PluginNewWorkspaceItemProps) {
         onPress={() => setIsEditing(true)}
       />
       {isEditing ? (
-        <WorktreeOptionsModal theme={theme} newWorkspace={newWorkspace} close={() => setIsEditing(false)} />
+        <WorktreeOptionsModal
+          theme={theme}
+          projectId={newWorkspace.project?.id ?? null}
+          initialOptions={{
+            branchName: newWorkspace.branch,
+            worktreePathTemplate: typeof chosenTemplate === "string" ? chosenTemplate : null,
+          }}
+          applyOptions={async ({ branchName, worktreePathTemplate }) => {
+            await newWorkspace.setBranch(branchName);
+            await newWorkspace.setMetadata({ [WORKTREE_PATH_METADATA_KEY]: worktreePathTemplate });
+          }}
+          close={() => setIsEditing(false)}
+        />
       ) : null}
     </>
   );

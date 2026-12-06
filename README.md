@@ -4,7 +4,7 @@ Personal [Paseo](https://paseo.sh) plugins. Each plugin lives in its own folder.
 
 | Plugin | What it does |
 |---|---|
-| [`worktree-workflow`](./worktree-workflow) | Lets you name a new worktree's branch and choose its path, names the branch from the first prompt otherwise, and creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`) |
+| [`worktree-workflow`](./worktree-workflow) | Lets you name a new worktree's branch and choose its path, adds a keyboard-driven **New worktree** screen in the command center, names the branch from the first prompt otherwise, and creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`) |
 | [`custom-shortcuts`](./custom-shortcuts) | Adds macOS shortcuts: pane focus that works from the composer, and command center Workspaces/Actions tabs |
 
 ## custom-shortcuts
@@ -52,6 +52,17 @@ The New workspace screen gets a **Worktree** field. Its label shows the current 
 - The field is disabled when the workspace is not a worktree or when a PR is the base, because Paseo ignores the branch name in those cases. Paseo clears the choices when you change the host or the project.
 - The one-off path applies only when the branch name is known before the worktree is created: you typed it, or it was named from the first prompt. When Paseo picks a random name instead, the default path is used and `worktree path override skipped` is logged.
 
+### New worktree screen
+
+The command center gets a **New worktree** action (`Cmd+K`, or `Cmd+Shift+P` with `custom-shortcuts`, then type "new worktree"). It appears while a workspace is open, and opens a screen that creates a worktree for that workspace's project without going through the New workspace screen.
+
+- **Base branch**: the cursor starts here. Type to filter the project's local and remote branches, most recently committed first; ↑/↓ move the highlight and Enter picks it and moves to Branch name. The default is the open workspace's branch.
+- **Branch name**: Enter creates the worktree. A name that matches an existing local branch is refused, because Paseo would check out that branch instead of branching off the base.
+- **Path**: shows the template and the absolute path it creates. It uses the saved default unless you open the row (Tab to it and press Enter, or click it), which opens the same dialog as the Worktree field, with ↑/↓ stepping through the path candidates.
+- Esc in Base branch or Branch name returns to the workspace. After creation the new workspace opens.
+- The worktree is created with `paseo.workspaces.create` (`branch-off` from the chosen base). A non-default path travels in the same workspace metadata key as the Worktree field, so both go through the placement hook.
+- Typing arguments into the command center search box is not possible: command center items take no input, which is why the action opens a screen.
+
 ### Branch name from the first prompt
 
 When a worktree is created with a first prompt but no branch name, the plugin asks `claude -p --model haiku` for a branch name (e.g. `fix-worktree-auto-branch-name`) before the worktree exists, and uses it for both the branch and the folder. If a local branch or folder with that name already exists, it appends `-2`, `-3`, and so on.
@@ -71,18 +82,23 @@ When a worktree is created with a first prompt but no branch name, the plugin as
 ```
 worktree-workflow/
   paseo-plugin.json
-  index.client.tsx                ← registers the Worktree field and the settings screen (app)
+  index.client.tsx                ← registers the Worktree field, the New worktree screen and action, and the settings screen (app)
   client/worktree-field.tsx
+  client/new-worktree-screen.tsx
+  client/base-branch-picker.tsx
+  client/use-base-branches.ts
   client/worktree-options-modal.tsx
   client/worktree-path-candidates.ts
   client/use-worktree-path-previews.ts
   client/worktree-path-settings-screen.tsx
-  index.server.ts                 ← registers the settings, the path preview RPC, and both hooks (daemon)
+  index.server.ts                 ← registers the settings, the path preview and branch list RPCs, and both hooks (daemon)
+  server/base-branches.ts
   server/branch-name-from-prompt.ts
   server/source-checkout.ts
   server/worktree-path.ts
   server/worktree-path-overrides.ts
   shared/worktree-path.ts         ← path template, settings definition, and RPC contract
+  shared/base-branches.ts         ← branch list RPC contract
 ```
 
 ## Install on this machine
