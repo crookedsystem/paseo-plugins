@@ -1,4 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { listBaseBranches } from "./server/base-branches";
 import { nameBranchFromFirstPrompt } from "./server/branch-name-from-prompt";
 import {
   placeWorktree,
@@ -9,6 +10,7 @@ import {
   createWorktreePathOverrides,
   readWorktreePathOverride,
 } from "./server/worktree-path-overrides";
+import { listBaseBranchesRpc } from "./shared/base-branches";
 import { previewWorktreePathRpc, worktreePathSettings } from "./shared/worktree-path";
 
 // When a worktree is created with a first prompt but no branch name, the branch is named from that prompt
@@ -18,6 +20,7 @@ export default function contribute(server: PluginServerContext) {
   const worktreePathSettingsStore = server.registerSettings(worktreePathSettings);
   const worktreePathOverrides = createWorktreePathOverrides();
   server.handle(previewWorktreePathRpc, (input, { paseo }) => previewWorktreePaths(input, paseo));
+  server.handle(listBaseBranchesRpc, (input, { paseo }) => listBaseBranches(input, paseo));
 
   const removeWorkspaceHook = server.addHook(
     "workspace.create.before",

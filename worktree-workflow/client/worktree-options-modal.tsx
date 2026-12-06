@@ -1,13 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { PluginNewWorkspace } from "@getpaseo/plugin/client";
 import { useSettings } from "@getpaseo/plugin/client";
 import { Modal, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { type NativeSyntheticEvent, Pressable, Text, type TextInputKeyPressEventData, View } from "react-native";
 import {
   containsBranchPlaceholder,
   DEFAULT_WORKTREE_PATH_TEMPLATE,
-  WORKTREE_PATH_METADATA_KEY,
   worktreePathSettings,
 } from "../shared/worktree-path";
 import { useWorktreePathPreviews } from "./use-worktree-path-previews";
@@ -15,48 +13,62 @@ import { listWorktreePathCandidates, normalizeBranchName } from "./worktree-path
 
 type WorktreeOptionsStyles = ReturnType<typeof createWorktreeOptionsStyles>;
 
+// A null template means the saved default path.
+export type WorktreeOptions = { branchName: string | null; worktreePathTemplate: string | null };
+
 // Edits the new worktree's branch name and path together. Applying a path that differs from the
 // default then asks whether it should become the default as well.
 export function WorktreeOptionsModal({
   theme,
-  newWorkspace,
+  projectId,
+  initialOptions,
+  shouldFocusPath = false,
+  applyOptions,
   close,
 }: {
   theme: PluginTheme;
-  newWorkspace: PluginNewWorkspace;
+  projectId: string | null;
+  initialOptions: WorktreeOptions;
+  shouldFocusPath?: boolean;
+  applyOptions(options: WorktreeOptions): Promise<void>;
   close(): void;
 }) {
   const settings = useSettings(worktreePathSettings);
   const toast = useToast();
   const defaultTemplate =
     settings.status === "ready" ? settings.values.worktreePathTemplate : DEFAULT_WORKTREE_PATH_TEMPLATE;
-  const chosenTemplate = newWorkspace.metadata[WORKTREE_PATH_METADATA_KEY];
-  const [typedBranchName, setTypedBranchName] = useState(newWorkspace.branch ?? "");
-  const [typedTemplate, setTypedTemplate] = useState(
-    typeof chosenTemplate === "string" ? chosenTemplate : defaultTemplate,
-  );
+  const [typedBranchName, setTypedBranchName] = useState(initialOptions.branchName ?? "");
+  const [typedTemplate, setTypedTemplate] = useState(initialOptions.worktreePathTemplate ?? defaultTemplate);
   const [templateOfferedAsDefault, setTemplateOfferedAsDefault] = useState<string | null>(null);
 
   const branchName = normalizeBranchName(typedBranchName);
   const worktreePathTemplate = typedTemplate.trim() || defaultTemplate;
   const candidateTemplates = listWorktreePathCandidates(typedTemplate, defaultTemplate);
-  const previewsByTemplate = useWorktreePathPreviews(newWorkspace.project?.id ?? null, branchName, [
+  const previewsByTemplate = useWorktreePathPreviews(projectId, branchName, [
     worktreePathTemplate,
     ...candidateTemplates,
   ]);
   const styles = createWorktreeOptionsStyles(theme);
 
   async function applyWorktreeOptions() {
-    await newWorkspace.setBranch(branchName);
     const isDefaultTemplate = worktreePathTemplate === defaultTemplate;
-    await newWorkspace.setMetadata({
-      [WORKTREE_PATH_METADATA_KEY]: isDefaultTemplate ? null : worktreePathTemplate,
-    });
+    await applyOptions({ branchName, worktreePathTemplate: isDefaultTemplate ? null : worktreePathTemplate });
     if (isDefaultTemplate) {
       close();
     } else {
       setTemplateOfferedAsDefault(worktreePathTemplate);
     }
+  }
+
+  // Arrow keys in the path input step through the candidates, so a path can be chosen without a pointer.
+  function selectCandidateByArrowKey({ nativeEvent }: NativeSyntheticEvent<TextInputKeyPressEventData>) {
+    const step = nativeEvent.key === "ArrowDown" ? 1 : nativeEvent.key === "ArrowUp" ? -1 : 0;
+    if (step === 0 || candidateTemplates.length === 0) {
+      return;
+    }
+    const selectedIndex = candidateTemplates.indexOf(worktreePathTemplate);
+    const nextIndex = (selectedIndex + step + candidateTemplates.length) % candidateTemplates.length;
+    setTypedTemplate(candidateTemplates[nextIndex]);
   }
 
   async function saveTemplateAsDefault(template: string) {
@@ -99,6 +111,8 @@ export function WorktreeOptionsModal({
             <TextInput
               value={typedTemplate}
               onChangeText={setTypedTemplate}
+              onKeyPress={selectCandidateByArrowKey}
+              autoFocus={shouldFocusPath}
               placeholder={defaultTemplate}
               placeholderTextColor={theme.colors.foregroundMuted}
               autoCapitalize="none"
