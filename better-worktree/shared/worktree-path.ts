@@ -7,7 +7,7 @@ export const DEFAULT_WORKTREE_PATH_TEMPLATE = "../{repo}__worktrees/{branch}";
 const BRANCH_PLACEHOLDER = "{branch}";
 
 // Workspace metadata key the New workspace field uses to pass a one-off path to the daemon hooks.
-export const WORKTREE_PATH_METADATA_KEY = "worktreeWorkflow.worktreePathTemplate";
+export const WORKTREE_PATH_METADATA_KEY = "betterWorktree.worktreePathTemplate";
 
 export function containsBranchPlaceholder(worktreePathTemplate: string) {
   return worktreePathTemplate.includes(BRANCH_PLACEHOLDER);

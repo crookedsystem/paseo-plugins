@@ -1,6 +1,6 @@
 {
-  "id": "worktree-workflow",
-  "name": "Worktree workflow",
+  "id": "better-worktree",
+  "name": "Better worktree",
   "media": [],
   "requirements": {
     "paseo": ">=0.17.4"
