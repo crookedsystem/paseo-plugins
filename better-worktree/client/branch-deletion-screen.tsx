@@ -1,9 +1,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
+import { type PluginScreenProps, useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   type BranchDeletionConfirmation,
+  branchDeletionRequestsSubscription,
   listBranchDeletionConfirmationsRpc,
   resolveBranchDeletionRpc,
 } from "../shared/archive-cleanup";
@@ -14,6 +15,12 @@ type ConfirmationsState =
   | { status: "failed"; error: string };
 
 type BranchDeletionStyles = ReturnType<typeof createBranchDeletionStyles>;
+
+let openBranchDeletionScreenCount = 0;
+
+export function isBranchDeletionScreenOpen(): boolean {
+  return openBranchDeletionScreenCount > 0;
+}
 
 // Lists the archived worktrees whose branch has commits no remote or other branch has, and lets the user
 // delete or keep each branch. The daemon opens this screen when such a branch is found.
@@ -39,6 +46,16 @@ export function BranchDeletionScreen({ theme, layout }: PluginScreenProps) {
   useEffect(() => {
     void reloadConfirmations();
   }, [reloadConfirmations]);
+
+  useEffect(() => {
+    openBranchDeletionScreenCount += 1;
+    return () => {
+      openBranchDeletionScreenCount -= 1;
+    };
+  }, []);
+
+  // A request that arrives while this screen is open updates the list here instead of opening another screen.
+  useSubscription(branchDeletionRequestsSubscription, {}, () => void reloadConfirmations());
 
   async function resolveConfirmation(workspaceId: string, shouldDelete: boolean) {
     setResolvingWorkspaceId(workspaceId);

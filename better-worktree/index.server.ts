@@ -70,7 +70,7 @@ export default function contribute(server: PluginServerContext) {
 }
 
 // Branch deletion requests reach every connected app through a subscription. An app that connects later
-// is sent the requests still waiting.
+// is told once that requests are still waiting.
 function createArchiveCleanupWithRequests(server: PluginServerContext) {
   const requestListeners = new Set<(workspaceId: string) => void>();
   const paseoHome = resolvePaseoHome();
@@ -88,8 +88,9 @@ function createArchiveCleanupWithRequests(server: PluginServerContext) {
     const notifyListener = (workspaceId: string) => void push({ workspaceId });
     requestListeners.add(notifyListener);
     signal.addEventListener("abort", () => requestListeners.delete(notifyListener));
-    void archiveCleanup.listBranchDeletionConfirmations().then((confirmations) => {
-      for (const { workspaceId } of confirmations) notifyListener(workspaceId);
+    // One event is enough: the screen it opens lists every waiting request.
+    void archiveCleanup.listBranchDeletionConfirmations().then(([firstConfirmation]) => {
+      if (firstConfirmation) notifyListener(firstConfirmation.workspaceId);
     });
   });
   server.handle(listBranchDeletionConfirmationsRpc, async () => ({

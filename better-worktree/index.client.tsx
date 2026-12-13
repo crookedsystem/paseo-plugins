@@ -1,6 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { ArchiveCleanupSettingsScreen } from "./client/archive-cleanup-settings-screen";
-import { BranchDeletionScreen } from "./client/branch-deletion-screen";
+import { BranchDeletionScreen, isBranchDeletionScreenOpen } from "./client/branch-deletion-screen";
 import { NEW_WORKTREE_SCREEN_ID, NewWorktreeScreen, toNewWorktreeScreenParams } from "./client/new-worktree-screen";
 import { WorktreeField } from "./client/worktree-field";
 import { WorktreePathSettingsScreen } from "./client/worktree-path-settings-screen";
@@ -44,9 +44,10 @@ export default function contribute(client: PluginClientContext) {
     title: "Delete branches",
     Component: BranchDeletionScreen,
   });
-  // The daemon asks here when an archived worktree's branch has commits no remote has.
+  // The daemon asks here when an archived worktree's branch has commits no remote has. An open screen
+  // reloads its own list, so opening it again would only stack a duplicate.
   const branchDeletionRequests = client.subscribe(branchDeletionRequestsSubscription, {}, () => {
-    client.openScreen({ screenId: BRANCH_DELETION_SCREEN_ID });
+    if (!isBranchDeletionScreenOpen()) client.openScreen({ screenId: BRANCH_DELETION_SCREEN_ID });
   });
   return () => {
     removeWorktreeField();
