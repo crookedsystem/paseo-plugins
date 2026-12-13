@@ -64,6 +64,10 @@ export function createArchiveCleanup(options: ArchiveCleanupOptions) {
       await pendingCleanups.remove(entry.workspaceId);
       return;
     }
+    if (Date.parse(record.archivedAt) + undoGracePeriodMs > Date.parse(entry.dueAt)) {
+      // Archived again after an undo: the later archive saved its own entry and runs its own timer.
+      return;
+    }
     if (!entry.isCreatedByPaseo && existsSync(entry.worktreeRoot)) {
       const isRemoved = await removeHandMadeWorktree(entry, records, signal);
       if (!isRemoved) {

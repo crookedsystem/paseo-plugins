@@ -226,6 +226,39 @@ describe("archive cleanup", () => {
     assert.equal(isLocalBranch("feat/undone"), true);
   });
 
+  it("waits for the undo window of a later archive when the workspace was archived, restored and archived again", async () => {
+    const { worktreeRoot, workspace } = addArchivedWorktree("feat/rearchived");
+    const record = workspaceRecords.find((candidate) => candidate.workspaceId === workspace.id)!;
+    const slowCleanup = createArchiveCleanup({
+      workspacesFile,
+      pendingCleanups: createPendingArchiveCleanupStore(pendingFile),
+      settings: settingsStore(),
+      announceBranchDeletionRequest: () => {},
+      undoGracePeriodMs: 600,
+    });
+    try {
+      await slowCleanup.scheduleArchivedWorkspace(workspace);
+      record.archivedAt = null; // undo
+      saveWorkspaceRecords();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      record.archivedAt = new Date().toISOString(); // archive again
+      saveWorkspaceRecords();
+      await slowCleanup.scheduleArchivedWorkspace(workspace);
+
+      // The first archive's deadline has passed, the second archive's has not.
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      assert.equal(existsSync(worktreeRoot), true);
+      assert.equal(isLocalBranch("feat/rearchived"), true);
+
+      await waitForPendingCleanups((entries) => entries.length === 0);
+    } finally {
+      slowCleanup.dispose();
+    }
+
+    assert.equal(existsSync(worktreeRoot), false);
+    assert.equal(isLocalBranch("feat/rearchived"), false);
+  });
+
   it("keeps the branch when git has a different branch checked out than Paseo recorded", async () => {
     const { worktreeRoot, workspace } = addArchivedWorktree("feat/recorded");
     git(worktreeRoot, "switch", "-q", "-c", "feat/switched");
