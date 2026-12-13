@@ -5,22 +5,25 @@ Personal [Paseo](https://paseo.sh) plugins. Each plugin lives in its own folder.
 | Plugin | What it does |
 |---|---|
 | [`better-worktree`](./better-worktree) | Lets you name a new worktree's branch and choose its path, adds a keyboard-driven **New worktree** screen in the command center, names the branch from the first prompt otherwise, creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`), and removes a clean, hand-made worktree from disk when its workspace is archived |
-| [`custom-shortcuts`](./custom-shortcuts) | Adds macOS shortcuts: pane focus that works from the composer, and command center Workspaces/Actions tabs |
+| [`custom-shortcuts`](./custom-shortcuts) | Adds shortcuts: pane focus that works from the composer (macOS), and command center Workspaces/Actions tabs |
 
 ## custom-shortcuts
 
-A client plugin for the macOS desktop app (and the web app on a Mac). See [`OVERVIEW.md`](./custom-shortcuts/OVERVIEW.md) for the user-facing description.
+A client plugin for the desktop app and the web app. See [`OVERVIEW.md`](./custom-shortcuts/OVERVIEW.md) for the user-facing description.
 
 | Shortcut | What it does | How |
 |---|---|---|
-| `Cmd+Option+Arrow` | Focus pane left/right/up/down, also from the composer | Writes user overrides into the app's shortcut settings. Default `Cmd+Shift+Arrow` bindings are ignored in text fields; user overrides drop that condition |
-| `Cmd+Shift+O` | Opens the command center on the Workspaces tab | Listens for the key and sends the app `Cmd+K`, then `Tab` |
-| `Cmd+Shift+P` | Opens the command center on the Actions tab | Same, with `Shift+Tab`. Pin chat's default `Cmd+Shift+P` is unbound (`null` override) |
+| `Cmd+Option+Arrow` | Focus pane left/right/up/down, also from the composer (macOS) | Writes user overrides into the app's shortcut settings. Default `Cmd+Shift+Arrow` bindings are ignored in text fields; user overrides drop that condition |
+| `Mod+Shift+O` | Opens the command center on the Workspaces tab | A global plugin action, **Open Workspaces tab**, bound with `addKeybinding`. It sends the app the command center toggle (`Cmd+K` on macOS, `Ctrl+K` elsewhere), then `Tab` |
+| `Mod+Shift+P` | Opens the command center on the Actions tab | Same, action **Open Actions tab**, with `Shift+Tab`. Pin chat's default `Cmd+Shift+P` (macOS) and `Ctrl+Shift+P` (elsewhere) are unbound (`null` overrides) |
 
-- Both parts rely on app internals, not plugin APIs: the storage key `@paseo:keyboard-shortcut-overrides` (localStorage), and the command center opening on the All tab with `Tab`/`Shift+Tab` rotating `all → workspaces → files → actions`. A Paseo update can break them silently. These were read from the Paseo 0.17.4 app bundle.
+- `Mod` is `Cmd` on macOS and `Ctrl` elsewhere. The two tab actions appear under Settings → Shortcuts, where they can be rebound.
+- The plugin API cannot open the command center on a given tab, so the actions rely on app internals: the command center opening on the All tab with `Tab`/`Shift+Tab` rotating `all → workspaces → actions`. Unbinding Pin chat relies on the storage key `@paseo:keyboard-shortcut-overrides` (localStorage). A Paseo update can break them silently. These were checked against the Paseo 0.21.1 app bundle.
+- On Linux and Windows the app ignores `Ctrl+K` while a terminal has focus, so the tab shortcuts do nothing there.
 - Other custom shortcuts are kept. The plugin's overrides are rewritten on every load, so changing them in the Keyboard shortcuts screen does not last while the plugin is enabled.
 - The app may read its settings before the plugin writes them. After installing, reload the app window (`Cmd+R`) once or twice until the new keys appear under Help and support → Keyboard shortcuts.
 - Removing the plugin keeps the overrides it already wrote. Use Reset to default in the Keyboard shortcuts screen to undo them.
+- Requires Paseo `>=0.20.0`, the first version with `addKeybinding` (`requirements.paseo` in `paseo-plugin.json`).
 
 Install it the same way as below, from the `custom-shortcuts` folder.
 
