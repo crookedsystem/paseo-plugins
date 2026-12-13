@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.17.4",
+    "@getpaseo/plugin": "0.21.1",
     "react-native": "0.81.5",
     "typescript": "^5.9.3"
   }
