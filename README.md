@@ -4,7 +4,7 @@ Personal [Paseo](https://paseo.sh) plugins. Each plugin lives in its own folder.
 
 | Plugin | What it does |
 |---|---|
-| [`better-worktree`](./better-worktree) | Lets you name a new worktree's branch and choose its path, adds a keyboard-driven **New worktree** screen in the command center, names the branch from the first prompt otherwise, creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`), and removes a clean, hand-made worktree from disk when its workspace is archived |
+| [`better-worktree`](./better-worktree) | Lets you name a new worktree's branch and choose its path, adds a keyboard-driven **New worktree** screen in the command center, names the branch from the first prompt otherwise, creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`), and, after a workspace is archived, removes a clean hand-made worktree, the empty worktree folder, and the worktree's branch |
 | [`custom-shortcuts`](./custom-shortcuts) | Adds shortcuts: pane focus that works from the composer (macOS), and command center Workspaces/Actions tabs |
 
 ## custom-shortcuts
@@ -74,21 +74,40 @@ When a worktree is created with a first prompt but no branch name, the plugin as
 - If the daemon cannot find the `claude` CLI, the call takes longer than 20 seconds, or the reply is not a usable name, the folder gets Paseo's random branch name. The reason is logged as a `branch name from first prompt skipped: …` line in `paseo plugin logs better-worktree`.
 - No name is generated when there is no first prompt, when you typed a branch name, or when an existing branch or PR is checked out.
 
-### Worktree removal on archive
+### Cleanup on archive
 
-Paseo removes a worktree's folder on archive only when Paseo created the worktree, including one this plugin placed. A worktree made with `git worktree add` (by hand or by an agent) and then opened as a workspace stays on disk. The `workspace.archive.after` hook removes it with `git worktree remove <path>`, run from the main checkout.
+Paseo removes a worktree's folder on archive only when Paseo created the worktree, including one this plugin placed. A worktree made with `git worktree add` (by hand or by an agent) and then opened as a workspace stays on disk. In both cases Paseo keeps the worktree's branch, and the folder that held the worktree stays behind empty when it was the last one (for example `../{repo}__worktrees/`).
 
-- Worktrees Paseo created are skipped, so Paseo can run their teardown commands and remove them itself. Paseo marks them with `paseo/worktree.json` in the worktree's git admin directory.
+The `workspace.archive.after` hook cleans these up once the undo window has passed:
+
+1. When the workspace is archived, the hook reads the workspace's record in Paseo's workspace registry (`~/.paseo/projects/workspaces.json`) and the branch git has checked out in the worktree, and writes a pending cleanup to `~/.paseo/plugin-data/better-worktree/pending-archive-cleanups.json`.
+2. It waits 10 seconds. The app offers **Undo** for 6 seconds after an archive.
+3. If the registry record is no longer archived (Undo, or Restore in the meantime), nothing is removed.
+4. A worktree Paseo did not create is removed with `git worktree remove <path>`, run from the main checkout. A worktree Paseo created is left for Paseo to remove.
+5. If the worktree's folder is gone, its parent folder is removed when it is empty, and its branch is deleted (see below).
+
+When the hook runs:
+
+- Paseo runs the hook when it marks the workspace record archived, before its own teardown and removal of a worktree it created. Paseo does not wait for the hook, and a failed cleanup shows up only in the plugin log. This order is why worktrees Paseo created are skipped in step 4: removing one at that point could delete the folder before Paseo's `worktree.teardown` commands run in it.
+- If the daemon stops during the wait, the pending cleanup is finished when the plugin starts again.
+
+What is removed and what is kept:
+
 - Without `--force`, git refuses a worktree with modified or untracked files, a locked worktree, or one with submodules. Ignored files such as `node_modules` are removed with the folder.
-- The worktree is kept while another active workspace, in any project, still has its directory inside it.
-- Main checkouts and non-git directories are never touched. If the folder is already gone, the hook does nothing.
-- The branch is kept. **Restore** on an archived workspace recreates the worktree at the same path from that branch, so an archive by mistake is still recoverable.
-- The hook runs after the archive finishes and does not block it. Each decision is logged as `worktree removed on archive: <path>` or `worktree kept on archive: <path>…` in `paseo plugin logs better-worktree`.
+- A hand-made worktree is kept while another active workspace, in any project, still has its directory inside it.
+- Main checkouts and non-git directories are never touched. If a worktree Paseo created is still on disk after the wait (a failed teardown, uncommitted changes, a slow removal), the folder and the branch are left alone.
+- The parent folder is removed only when it is empty, never recursively, and never when it is the main checkout or a folder above it.
+- The branch is deleted only when it is the branch Paseo recorded for the workspace and git had it checked out when the workspace was archived, and no other worktree has it checked out. Paseo updates the recorded branch from the checkout it observes, at the latest every 5 minutes, so a branch switched just before the archive is kept.
+- A branch with commits that no remote-tracking branch and no other local branch has is not deleted right away. The app opens a **Delete branches** screen that lists those commits, with **Delete branch** and **Keep**. If no app is connected, the question waits until one connects.
+- **Restore** on an archived workspace recreates the worktree at the same path. With the local branch deleted, Paseo fetches the branch with the same name from `origin` (or the one remote that has it), so restoring works for a pushed branch.
+- Turn either cleanup off under **Settings → Plugins → Better worktree → Archive cleanup** (**Remove the empty worktree folder**, **Delete the worktree's branch**). Both are on by default.
+- Each decision is logged in `paseo plugin logs better-worktree`, such as `worktree removed on archive: <path>`, `empty worktree folder removed on archive: <path>`, `branch deleted on archive: <branch>` or `branch kept on archive: <reason>`.
+- The registry file is Paseo's internal storage, not a plugin API, so a Paseo update can change it. A record that cannot be read is skipped. This was checked against Paseo 0.21.1.
 
 ### Notes
 
 - To show workspaces by branch name in the sidebar, choose Title → Branch name in the sidebar display preferences. Paseo shows the branch name for every workspace, including existing ones.
-- Besides the disk path and the removal on archive, the plugin changes only the branch name and a `betterWorktree.worktreePathTemplate` entry in the workspace metadata when a one-off path is chosen.
+- Besides the disk path and the cleanup on archive, the plugin changes only the branch name and a `betterWorktree.worktreePathTemplate` entry in the workspace metadata when a one-off path is chosen.
 - Requires Paseo `>=0.17.4` (`requirements.paseo` in `paseo-plugin.json`).
 
 ### Layout
@@ -96,7 +115,9 @@ Paseo removes a worktree's folder on archive only when Paseo created the worktre
 ```
 better-worktree/
   paseo-plugin.json
-  index.client.tsx                ← registers the Worktree field, the New worktree screen and action, and the settings screen (app)
+  index.client.tsx                ← registers the Worktree field, the New worktree screen and action, the settings screens, and the branch deletion screen (app)
+  client/archive-cleanup-settings-screen.tsx
+  client/branch-deletion-screen.tsx
   client/worktree-field.tsx
   client/new-worktree-screen.tsx
   client/base-branch-picker.tsx
@@ -105,15 +126,20 @@ better-worktree/
   client/worktree-path-candidates.ts
   client/use-worktree-path-previews.ts
   client/worktree-path-settings-screen.tsx
-  index.server.ts                 ← registers the settings, the path preview and branch list RPCs, and the hooks (daemon)
+  index.server.ts                 ← registers the settings, the RPCs and subscription, and the hooks (daemon)
   server/base-branches.ts
+  server/branch-deletion.ts
   server/branch-name-from-prompt.ts
+  server/paseo-workspace-registry.ts
+  server/pending-archive-cleanups.ts
   server/source-checkout.ts
   server/worktree-path.ts
   server/worktree-path-overrides.ts
   server/worktree-removal-on-archive.ts
+  server/worktree-removal-on-archive.test.ts
   shared/worktree-path.ts         ← path template, settings definition, and RPC contract
   shared/base-branches.ts         ← branch list RPC contract
+  shared/archive-cleanup.ts       ← archive cleanup settings, branch deletion RPC and subscription contracts
 ```
 
 ## Install on this machine
@@ -197,6 +223,7 @@ Do not restart the daemon. A restart disconnects running agents.
 cd ~/Documents/github/crookedbot/crookedsystem/paseo-plugins/better-worktree
 # edit the files
 npm run typecheck
+npm test                                           # archive cleanup tests (better-worktree)
 paseo plugin reload better-worktree
 paseo plugin ls                                    # check it is running
 paseo plugin logs better-worktree                # check the "worktree path: <branch> → <path>" log
