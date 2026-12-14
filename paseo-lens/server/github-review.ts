@@ -31,10 +31,11 @@ const apiPullRequest = z.object({
 type PullRequest = z.infer<typeof apiPullRequest>;
 const snapshots = new Map<string, Promise<GitHubReviewDetails>>();
 const pinnedWorktrees = new Map<string, { pending: Promise<GitHubReviewDetails>; worktree: string }>();
+const reviewedTargets = new Map<string, string>();
 const ownedSnapshots = new Map<string, {
   directory: string;
   key: string;
-  headSha: string;
+  details: GitHubReviewDetails;
   run: typeof execCommand;
   usedAt: number;
   removing?: boolean;
@@ -50,6 +51,23 @@ export async function disposeGitHubReviews(): Promise<void> {
   await Promise.allSettled([...ownedSnapshots.keys()].map((worktree) => removeCleanWorktree(worktree)));
   snapshots.clear();
   pinnedWorktrees.clear();
+  reviewedTargets.clear();
+}
+
+export async function resolvePinnedGitHubReview(
+  workspaceDirectory: string,
+  target: string,
+  headSha: string,
+  comparisonBaseSha: string,
+  run = execCommand,
+): Promise<GitHubReviewDetails | undefined> {
+  const key = reviewedTargets.get(targetKey(workspaceDirectory, target));
+  if (!key) return;
+  const owned = [...ownedSnapshots.values()].find(({ key: owner, details, removing }) =>
+    !removing && owner === key && details.headSha === headSha && details.comparisonBaseSha === comparisonBaseSha);
+  if (!owned || !(await hasPinnedCheckout(owned.details, run)) || owned.removing) return;
+  owned.usedAt = Date.now();
+  return owned.details;
 }
 
 export async function readGitHubReview(
@@ -65,6 +83,8 @@ export async function readGitHubReview(
   const number = Number(match?.[2] ?? input.data);
   const pullRequest = await fetchPullRequest(repository, number, workspaceDirectory, run);
   const key = JSON.stringify([workspaceDirectory, pullRequest.base.repo.full_name.toLowerCase(), number]);
+  const alias = targetKey(workspaceDirectory, input.data);
+  const canonicalAlias = targetKey(workspaceDirectory, `https://github.com/${pullRequest.base.repo.full_name}/pull/${number}`);
   const existing = snapshots.get(key);
 
   if (existing) {
@@ -75,6 +95,8 @@ export async function readGitHubReview(
     const available = await hasPinnedCheckout(pinned, run) && !owned?.removing;
     if (available && (!refresh || (!changedHead && !changedBase))) {
       if (owned) owned.usedAt = Date.now();
+      reviewedTargets.set(alias, key);
+      reviewedTargets.set(canonicalAlias, key);
       return { ...pinned, ...reviewStatus(pullRequest), changedHead, changedBase };
     }
     if (!available && !refresh && (changedHead || changedBase)) {
@@ -91,6 +113,8 @@ export async function readGitHubReview(
   try {
     const result = await pending;
     if (snapshots.get(key) === pending) pinnedWorktrees.set(key, { pending, worktree: result.worktree });
+    reviewedTargets.set(alias, key);
+    reviewedTargets.set(canonicalAlias, key);
     return result;
   } catch (error) {
     if (snapshots.get(key) === pending) {
@@ -99,6 +123,10 @@ export async function readGitHubReview(
     }
     throw error;
   }
+}
+
+function targetKey(directory: string, target: string): string {
+  return JSON.stringify([directory, target.trim().replace(/\/$/, "").toLowerCase()]);
 }
 
 async function hasPinnedCheckout(
@@ -133,7 +161,7 @@ async function removeCleanWorktree(worktree: string, idleAt?: number): Promise<v
       timeout: 5000,
       env: isolatedGitEnvironment(),
     });
-    if (stdout || !(await hasPinnedCheckout({ worktree, headSha: owned.headSha }, owned.run))) return;
+    if (stdout || !(await hasPinnedCheckout(owned.details, owned.run))) return;
   }
   if (owned.removing || (idleAt !== undefined && owned.usedAt > idleAt)) return;
   owned.removing = true;
@@ -145,6 +173,11 @@ async function removeCleanWorktree(worktree: string, idleAt?: number): Promise<v
   try {
     await rm(owned.directory, { recursive: true, force: true });
     ownedSnapshots.delete(worktree);
+    if (![...ownedSnapshots.values()].some((entry) => entry.key === owned.key)) {
+      for (const [alias, key] of reviewedTargets) {
+        if (key === owned.key) reviewedTargets.delete(alias);
+      }
+    }
   } finally {
     owned.removing = false;
   }
@@ -285,8 +318,7 @@ async function checkoutPullRequest(key: string, pullRequest: PullRequest, run: t
     const comparisonBaseSha = githubCommitSha.parse((await git(["merge-base", baseSha, headSha])).trim());
     const files: GitHubReviewFile[] = await getChangedFiles(git, comparisonBaseSha, headSha);
     await git(["worktree", "add", "--detach", "--", worktree, headSha], 60000);
-    ownedSnapshots.set(worktree, { directory, key, headSha, run, usedAt: Date.now() });
-    return {
+    const details = {
       number: pullRequest.number,
       repository,
       url: `https://github.com/${repository}/pull/${pullRequest.number}`,
@@ -298,6 +330,8 @@ async function checkoutPullRequest(key: string, pullRequest: PullRequest, run: t
       worktree,
       files,
     };
+    ownedSnapshots.set(worktree, { directory, key, details, run, usedAt: Date.now() });
+    return details;
   } catch (error) {
     await rm(directory, { recursive: true, force: true }).catch(() => {});
     if (error instanceof GitHubReviewError) throw error;
