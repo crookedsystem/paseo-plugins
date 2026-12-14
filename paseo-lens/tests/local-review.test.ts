@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -69,6 +69,23 @@ test("a linked worktree has its own HEAD and stays clean when only another workt
   assert.equal(snapshot.head, head);
   assert.deepEqual(snapshot.files, []);
   assert.equal(snapshot.fingerprint, (await readLocalReview(linked)).fingerprint);
+});
+
+test("copying the index preserves detection of a same-size change with a matching file timestamp", async (t) => {
+  const { cwd, git, write } = repository(t);
+  git("config", "core.checkStat", "minimal");
+  git("config", "core.trustctime", "false");
+  const seconds = Math.floor(Date.now() / 1000) - 3_600;
+  const path = join(cwd, "working.txt");
+  utimesSync(path, seconds, seconds);
+  git("add", "--", "working.txt");
+  utimesSync(join(cwd, ".git", "index"), seconds, seconds);
+  write("working.txt", "modified\n");
+  utimesSync(path, seconds, seconds);
+
+  const { files } = await readLocalReview(cwd);
+  assert.deepEqual(files.map(({ path }) => path), ["working.txt"]);
+  assert.match(files[0].patch, /^\+modified$/m);
 });
 
 test("refresh preserves diff identity for unchanged files and detects binary content changes", async (t) => {
