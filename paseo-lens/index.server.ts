@@ -11,15 +11,20 @@ import { reviewCommit, reviewHistory } from "./shared/history-rpc";
 import { GitHubApiError } from "./server/github-api";
 
 import { publishGitHubReview, readGitHubPublishAccess } from "./server/github-publish";
+import { readGitHubViewed, setGitHubViewed } from "./server/github-viewed";
+import { readViewed, writeViewed } from "./shared/viewed-rpc";
 import { newPublishAttempt, publishAccess, publishReview } from "./shared/publish-rpc";
 import { readGitHubThreads } from "./server/github-threads";
 import { reviewFeedback } from "./shared/feedback-rpc";
+import { ReviewLanguage } from "./server/review-language";
+import { languageCommand } from "./shared/language-rpc";
 import { reviewSource } from "./shared/source-rpc";
 import { filePatch } from "./shared/file-patch";
 import { readReview } from "./server/read-review";
 import { openReview } from "./shared/review";
 
 export default function contribute(server: PluginServerContext) {
+  const language = new ReviewLanguage();
   server.handle(openReview, async (input, { paseo }) => {
     // Resolve the directory on this host. Screen parameters can be edited in the URL.
     const workspace = await paseo.workspaces.ref(input.workspaceId).refresh();
@@ -131,7 +136,40 @@ export default function contribute(server: PluginServerContext) {
     }
     return { kind: "unavailable", message: "The pinned GitHub review is unavailable." } as const;
   });
+  server.handle(readViewed, async ({ workspaceId, target }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    try {
+      const viewed = await withPinnedReview(workspaceId, workspace, target, (review) =>
+        review.kind === "github" ? readGitHubViewed(review.pullRequest) : Promise.resolve(undefined));
+      if (viewed) return { kind: "viewed", ...viewed } as const;
+    } catch (error) {
+      return { kind: "unavailable", message: error instanceof GitHubApiError ? error.message : "Could not read GitHub Viewed state." } as const;
+    }
+    return { kind: "unavailable", message: "The pinned GitHub review is unavailable." } as const;
+  });
+  server.handle(writeViewed, async ({ workspaceId, target, change }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    try {
+      const viewed = await withPinnedReview(workspaceId, workspace, target, (review) =>
+        review.kind === "github" ? setGitHubViewed(review.pullRequest, change) : Promise.resolve(undefined));
+      if (viewed) return { kind: "viewed", ...viewed } as const;
+    } catch (error) {
+      return { kind: "unavailable", message: error instanceof GitHubApiError ? error.message : "Could not update GitHub Viewed state." } as const;
+    }
+    return { kind: "unavailable", message: "The pinned GitHub review is unavailable." } as const;
+  });
+  server.handle(languageCommand, async (input, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(input.workspaceId).refresh();
+    try {
+      const result = await withPinnedReview(input.workspaceId, workspace, input.target, (review) => language.query(input, review));
+      if (result) return result;
+    } catch {
+      return { status: "unavailable", message: "The host could not complete language analysis." } as const;
+    }
+    return { status: "stale", message: "The pinned source revision is no longer available." } as const;
+  });
   return async () => {
+    await language.close();
     await Promise.all([disposeGitHubReviews(), disposeLocalSources()]);
   };
 }
