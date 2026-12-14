@@ -4,6 +4,8 @@ import { useRef, useState, type ReactNode } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
+import { parseCallHierarchy } from "../shared/call-hierarchy";
+import { HierarchyInspector } from "./hierarchy-inspector";
 import { navigationTargets, type NavigationTarget } from "../shared/navigation-targets";
 import { NavigationPanel } from "./navigation-panel";
 import { languageCommand, type LanguageMethod } from "../shared/language-rpc";
@@ -412,7 +414,42 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
+        <ReviewButton colors={colors} label="Call hierarchy" run={() => openCallHierarchy(location)} />
       </View>,
+    });
+    setOpenReviewSignal((signal) => signal + 1);
+  }
+
+  function previewInspectorTarget(target: NavigationTarget) {
+    setNavigation((current) => current ? { ...current, targets: [target] } : current);
+    setPreviewTarget(target);
+  }
+
+  function openCallHierarchy(origin: SourceLocation) {
+    if (!pinnedTarget) return;
+    const target = pinnedTarget;
+    const key = ["paseo-lens", "call-hierarchy", host.id, workspaceId, targetKey, origin];
+    navigationRequest.current++;
+    setPreviewTarget(undefined);
+    setNavigation({
+      title: "Call hierarchy", origin, targets: [],
+      details: <HierarchyInspector key={JSON.stringify(key)} colors={colors} queryKey={key}
+        relations={[{ id: "incoming", label: "Callers" }, { id: "outgoing", label: "Callees" }]}
+        root={async () => {
+          const result = await loadLanguage({ workspaceId, target, location: origin, commit: historySha, method: "prepareCallHierarchy" });
+          if (result.status !== "ready") throw new Error(result.message);
+          return parseCallHierarchy(result.value, "root");
+        }}
+        load={async (row, relation, ancestors) => {
+          const incoming = relation === "incoming";
+          const result = await loadLanguage({
+            workspaceId, target, location: origin, commit: historySha,
+            method: incoming ? "incomingCalls" : "outgoingCalls", itemId: row.id,
+          });
+          if (result.status !== "ready") throw new Error(result.message);
+          return parseCallHierarchy(result.value, incoming ? "incoming" : "outgoing", row.path, ancestors);
+        }}
+        preview={previewInspectorTarget} />,
     });
     setOpenReviewSignal((signal) => signal + 1);
   }
