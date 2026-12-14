@@ -12,6 +12,8 @@ import { reviewSource, type reviewTarget } from "../shared/source-rpc";
 import type { SourceLocation } from "../shared/source-text";
 import type { z } from "zod";
 import { SourceView } from "./source-view";
+import { draftSettings, type DraftAnchor, type ReviewDraft } from "../shared/drafts";
+import { DraftComposer, DraftList } from "./review-drafts";
 import { parsePatch } from "../shared/patch";
 import type { ReviewKeyHandlers } from "../shared/keymap";
 import { ReviewKeyboardRegion, ReviewShortcutHelp } from "./review-keymap";
@@ -46,6 +48,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const [diffModeOverride, setDiffMode] = useState<DiffMode>();
   const diffMode = diffModeOverride ?? preferences?.diffMode ?? "Unified";
   const activeEditor = useRef<View>(null);
+  const draftsStore = useSettings(draftSettings);
+  const [draftAnchor, setDraftAnchor] = useState<DraftAnchor>();
+  const [draftError, setDraftError] = useState<string>();
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const [showBlame, setShowBlame] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -152,6 +157,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     staleTime: Infinity,
   });
   const commit = historySha && commitQuery.data?.kind === "commit" ? commitQuery.data : undefined;
+  const reviewIdentity = loadedPR ? `${loadedPR.repository.toLowerCase()}#${loadedPR.number}` : "local";
+  const draftKey = JSON.stringify([host.id, workspaceId, reviewIdentity]);
+  const drafts = draftsStore.status === "ready" ? draftsStore.values.reviews[draftKey] ?? [] : [];
   const changedFiles = historySha ? commit?.files : loadedPR?.files ?? loadedLocal?.snapshot.files;
   const activePath = historySha ? historyPath : selectedPath;
   const selectedFile = changedFiles?.find((file) => file.path === activePath || (!!file.previousPath && file.previousPath === activePath))
@@ -193,6 +201,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
 
   function selectFile(path: string) {
     setSourceLocation(undefined);
+    setDraftAnchor(undefined);
     if (historySha) setHistoryPath(path);
     else setSelectedPath(path);
     setChangedPaths((current) => new Set([...current].filter((changed) => changed !== path)));
@@ -201,6 +210,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
 
   function selectCommit(sha: string | undefined) {
     setShowBlame(false);
+    setDraftAnchor(undefined);
     setHistorySha(sha);
     setSourceLocation(undefined);
     if (sha) setHistoryPath(selectedFile?.path);
@@ -242,6 +252,55 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (file) selectFile(file.path);
   }
 
+  function currentRevision(side: LinePosition["side"]) {
+    if (commit) return side === "old" ? commit.commit.parent : commit.commit.sha;
+    if (loadedPR) return side === "old" ? loadedPR.comparisonBaseSha : loadedPR.headSha;
+    return side === "old" ? loadedLocal?.snapshot.head : loadedLocal?.snapshot.fingerprint;
+  }
+
+  function composeDraft(location: SourceLocation | undefined = sourceLocation) {
+    const current = location ?? (selectedFile && activeLines[lineKey] ? { path: selectedFile.path, ...activeLines[lineKey], column: 1 } : undefined);
+    if (!current) return;
+    const revision = currentRevision(current.side);
+    if (!revision) return;
+    setDraftError(undefined);
+    setDraftAnchor({
+      path: current.path, revision, side: current.side, startLine: current.line, endLine: current.line,
+      localOnly: !loadedPR || !!location || !!historySha, source: !!location, head: loadedPR?.headSha,
+    });
+  }
+
+  async function saveDraft(body: string) {
+    if (!draftAnchor || draftsStore.status !== "ready") return false;
+    const draft = { ...draftAnchor, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, body };
+    const saved = await saveDrafts([...drafts, draft]);
+    if (saved) setDraftAnchor(undefined);
+    return saved;
+  }
+
+  async function saveDrafts(next: ReviewDraft[]) {
+    if (draftsStore.status !== "ready") return false;
+    const saved = await draftsStore.save({
+      reviews: { ...draftsStore.values.reviews, [draftKey]: next },
+    }, draftsStore.revision);
+    if (!saved) setDraftError("Could not update local drafts. Reload and try again.");
+    return saved;
+  }
+
+  function openDraft(draft: ReviewDraft) {
+    if (draft.revision !== currentRevision(draft.side)) {
+      setDraftError("This draft belongs to another review revision. Its text is still available.");
+      return;
+    }
+    selectFile(draft.path);
+    if (draft.source) setSourceLocation({ path: draft.path, side: draft.side, line: draft.startLine, column: 1 });
+    const key = JSON.stringify([historySha ?? loadedPR?.headSha ?? loadedLocal?.snapshot.head, draft.path]);
+    setActiveLines((current) => ({ ...current, [key]: { side: draft.side, line: draft.startLine } }));
+    setShowHistory(false);
+    setShowBlame(false);
+    setDraftError(undefined);
+  }
+
   const keyHandlers: ReviewKeyHandlers = {
     ...(patch && {
       nextLine: () => moveDiffLine(1, false), previousLine: () => moveDiffLine(-1, false),
@@ -249,11 +308,13 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     }),
     nextFile: () => moveFile(1), previousFile: () => moveFile(-1),
     ...(selectedFile && !selectedFile.binary && { openSource: openSelectedSource }),
+    ...(activeLines[lineKey] && { addComment: () => composeDraft(undefined) }),
     shortcuts: () => setShowShortcutHelp(true),
   };
 
   function clearPullRequest() {
     updateRevision.reset();
+    setDraftAnchor(undefined);
     setHistorySha(undefined);
     setShowHistory(false);
     setUrl("");
@@ -285,7 +346,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       files={changedFiles
         ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={changedPaths} onSelect={selectFile} />
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
-      review={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>No review activity to show.</Text>}
+      review={<DraftList drafts={drafts} colors={colors} pending={draftsStore.saving}
+        open={openDraft} remove={(draft) => void saveDrafts(drafts.filter((item) => item.id !== draft.id))} />}
     >
       {pinnedTarget && <View style={{ flexDirection: "row", gap: 6, padding: 6, flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
         <ReviewButton colors={colors} label="Diff" selected={!showHistory && !showBlame && !sourceLocation}
@@ -301,6 +363,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           {commit.commit.parent?.slice(0, 8) ?? "Empty tree"} → {commit.commit.sha.slice(0, 8)}
         </Text>}
       </View>}
+      {draftError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning, padding: 6 }}>{draftError}</Text>}
+      {draftAnchor && <DraftComposer colors={colors} anchor={draftAnchor} saving={draftsStore.saving}
+        onSave={saveDraft} cancel={() => setDraftAnchor(undefined)} />}
       {showShortcutHelp ? <ReviewShortcutHelp colors={colors} handlers={keyHandlers} onClose={() => setShowShortcutHelp(false)} />
       : showHistory && pinnedTarget ? (
         <HistoryPanel workspaceId={workspaceId} hostId={host.id} target={pinnedTarget} path={selectedFile?.path}
@@ -315,18 +380,20 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       ) : sourceLocation && online ? (
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
+            {sourceQuery.data?.kind === "text" && !draftAnchor &&
+              <ReviewButton colors={colors} label="Add comment" run={() => composeDraft()} />}
             <ReviewButton colors={colors} label="Back to diff" run={() => setSourceLocation(undefined)} />
             <Text style={{ color: colors.foreground, flexShrink: 1 }}>
               {sourceQuery.data?.kind === "text" ? sourceQuery.data.path : sourceLocation.path}
               {` · ${sourceLocation.side === "old" ? "Base" : "Target"} · ${sourceLocation.line}:${sourceLocation.column}`}
             </Text>
           </View>
-          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} />
+          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} onSelectLine={(line) => setSourceLocation({ ...sourceLocation, line, column: 1 })} />
             : <Text accessibilityRole={sourceQuery.isFetching ? undefined : "alert"} style={{ color: colors.foregroundMuted, padding: 12 }}>
               {sourceQuery.isFetching ? "Reading source…" : sourceQuery.data?.kind === "unavailable" ? sourceQuery.data.message : "Source is unavailable."}
             </Text>}
         </View>
-      ) : <ReviewKeyboardRegion colors={colors} focusRef={activeEditor} handlers={keyHandlers} enabled={!!preferences?.vim && !!patch}>
+      ) : <ReviewKeyboardRegion colors={colors} focusRef={activeEditor} handlers={keyHandlers} enabled={!!preferences?.vim && !!patch && !draftAnchor}>
         <ScrollView keyboardShouldPersistTaps="handled">
         <View style={{ padding: 14, gap: 12, minWidth: 0 }}>
           {github && !loadedPR && (
@@ -383,6 +450,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
                   <ReviewButton key={mode} colors={colors} label={mode} selected={diffMode === mode} run={() => setDiffMode(mode)} />
                 ))}
               </View>
+              {activeLines[lineKey] && !draftAnchor && <ReviewButton colors={colors} label="Add comment" run={() => composeDraft()} />}
               {patchQuery.isFetching && <Text style={{ color: colors.foregroundMuted }}>Reading diff…</Text>}
               {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
               {patch !== undefined && (
