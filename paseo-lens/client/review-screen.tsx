@@ -19,6 +19,7 @@ import type { z } from "zod";
 import { SourceView } from "./source-view";
 import { parseReviewRange, reviewRangeScrollDelta, type ReviewLinePosition } from "../shared/review-range";
 import { useReviewRange } from "./use-review-range";
+import { viewedProgress, viewedSettings } from "../shared/viewed";
 import { draftSettings, type DraftAnchor, type ReviewDraft } from "../shared/drafts";
 import { DraftComposer, DraftList } from "./review-drafts";
 import { parsePatch } from "../shared/patch";
@@ -70,6 +71,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       return true;
     },
   });
+  const viewedStore = useSettings(viewedSettings);
+  const [viewedError, setViewedError] = useState<string>();
   const draftsStore = useSettings(draftSettings);
   const [draftAnchor, setDraftAnchor] = useState<DraftAnchor>();
   const [showPublish, setShowPublish] = useState(false);
@@ -237,6 +240,23 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const draftKey = JSON.stringify([host.id, workspaceId, reviewIdentity]);
   const drafts = draftsStore.status === "ready" ? draftsStore.values.reviews[draftKey] ?? [] : [];
   const changedFiles = historySha ? commit?.files : loadedPR?.files ?? loadedLocal?.snapshot.files;
+  const viewedKey = JSON.stringify([host.id, workspaceId, reviewIdentity, historySha ?? "current"]);
+  const savedViewed = viewedStore.status === "ready" ? viewedStore.values.reviews[viewedKey] ?? {} : {};
+  const fileRevisions = new Map((changedFiles ?? []).map((file) => [
+    file.path, "fingerprint" in file ? file.fingerprint : loadedPR?.headSha ?? "",
+  ]));
+  const { viewed, updated: viewedAgain } = viewedProgress(fileRevisions, savedViewed);
+
+  async function toggleViewed(path: string) {
+    const signature = fileRevisions.get(path);
+    if (!signature || viewedStore.status !== "ready" || viewedStore.saving) return;
+    const next = { ...savedViewed };
+    if (viewed.has(path)) delete next[path];
+    else Object.defineProperty(next, path, { value: signature, enumerable: true, configurable: true, writable: true });
+    const saved = await viewedStore.save({ reviews: { ...viewedStore.values.reviews, [viewedKey]: next } }, viewedStore.revision);
+    setViewedError(saved ? undefined : "Could not store Viewed for this file on this device.");
+  }
+
   const activePath = historySha ? historyPath : selectedPath;
   const selectedFile = changedFiles?.find((file) => file.path === activePath || (!!file.previousPath && file.previousPath === activePath))
     ?? changedFiles?.[0];
@@ -405,6 +425,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       extendRangeDown: () => extendRange(1),
       extendRangeUp: () => extendRange(-1),
     }),
+    ...(selectedFile && { toggleViewed: () => toggleViewed(selectedFile.path) }),
     shortcuts: () => setShowShortcutHelp(true),
   };
 
@@ -462,7 +483,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         shortcuts={<ReviewButton colors={colors} label="Show review shortcuts" run={() => setShowShortcutHelp(true)} />} />}
       openCodeSignal={openCodeSignal} openReviewSignal={openReviewSignal}
       files={changedFiles
-        ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={changedPaths} onSelect={selectFile} />
+        ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={new Set([...changedPaths, ...viewedAgain])} onSelect={selectFile}
+            viewed={viewed} viewedPending={viewedStore.saving || viewedStore.status !== "ready"} onViewed={(path) => void toggleViewed(path)} />
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
       review={loadedPR
         ? <ReviewActivity colors={colors} busy={activity.isFetching} tab={activityTab} onTab={setActivityTab} onOpen={openGitHubThread}
@@ -494,6 +516,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           getAccess={readPublishAccess} publish={publish} onPublished={(receipt) => void reviewPublished(receipt)}
           onClose={() => setShowPublish(false)} />
       )}
+      {viewedError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning, padding: 6 }}>{viewedError}</Text>}
       {draftError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning, padding: 6 }}>{draftError}</Text>}
       {draftAnchor && <DraftComposer colors={colors} anchor={draftAnchor} saving={draftsStore.saving}
         onSave={saveDraft} cancel={() => setDraftAnchor(undefined)} />}
@@ -576,7 +599,11 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           )}
           {selectedFile && (
             <View style={{ gap: 6 }}>
-              <Text accessibilityRole="header" selectable style={{ color: colors.foreground, fontFamily: "monospace" }}>{selectedFile.path}</Text>
+              <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <Text accessibilityRole="header" selectable style={{ color: colors.foreground, fontFamily: "monospace", flexShrink: 1 }}>{selectedFile.path}</Text>
+                <ReviewButton colors={colors} label="Viewed" selected={viewed.has(selectedFile.path)}
+                  disabled={viewedStore.saving || viewedStore.status !== "ready"} run={() => void toggleViewed(selectedFile.path)} />
+              </View>
               <Text style={{ color: colors.foregroundMuted }}>
                 {selectedFile.previousPath ? `Renamed from ${selectedFile.previousPath} · ` : ""}
                 {selectedFile.binary ? "Binary file" : `${selectedFile.status} · +${selectedFile.additions} −${selectedFile.deletions}`}
