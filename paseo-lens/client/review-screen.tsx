@@ -1,7 +1,7 @@
 import { type PluginScreenProps, useHosts, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
-import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
 import { parseTypeHierarchy } from "../shared/type-hierarchy";
@@ -88,6 +88,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const scrollMax = useRef(0);
   const scrollBox = useRef({ y: 0, height: 0 });
   const range = useReviewRange({
+    onGestureActive(active) {
+      if (Platform.OS !== "web") diffScroll.current?.getNativeScrollRef()?.setNativeProps({ scrollEnabled: !active });
+    },
     scrollAtEdge(point) {
       const box = scrollBox.current;
       const delta = reviewRangeScrollDelta(point.y, box.y, box.y + box.height);
@@ -875,6 +878,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             diffScrollSurface.current?.measureInWindow((_x, y, _width, height) => { scrollBox.current = { y, height }; });
           }}>
         <ScrollView ref={diffScroll} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
+          scrollEnabled={Platform.OS === "web" || !range.dragging}
           onContentSizeChange={(_width, height) => {
             scrollMax.current = Math.max(0, height - scrollBox.current.height);
             if (savedScroll.current !== undefined) {
