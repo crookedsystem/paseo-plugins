@@ -4,6 +4,10 @@ import { useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
+import { reviewSource, type reviewTarget } from "../shared/source-rpc";
+import type { SourceLocation } from "../shared/source-text";
+import type { z } from "zod";
+import { SourceView } from "./source-view";
 import { filePatch } from "../shared/file-patch";
 import { DiffView, type DiffMode, type LinePosition } from "./diff-view";
 import { ChangedFiles } from "./changed-files";
@@ -28,6 +32,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const github = target === "github";
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
   const [diffMode, setDiffMode] = useState<DiffMode>("Unified");
+  const [sourceLocation, setSourceLocation] = useState<SourceLocation>();
   const [activeLines, setActiveLines] = useState<Record<string, LinePosition>>({});
   const [selectedPath, setSelectedPath] = useState<string>();
   const [openCodeSignal, setOpenCodeSignal] = useState(0);
@@ -101,7 +106,10 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   function submit() {
     if (disabled) return;
     if (github && url.trim() !== submitted) setSubmitted(url.trim());
-    else if (!github && review.data?.kind === "local") refreshLocal.mutate();
+    else if (!github && review.data?.kind === "local") {
+      setSourceLocation(undefined);
+      refreshLocal.mutate();
+    }
     else void review.refetch();
   }
 
@@ -131,9 +139,21 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const patch = localPatch ?? (patchQuery.data?.kind === "patch" ? patchQuery.data.text : undefined);
   const patchError = patchQuery.data?.kind === "unavailable" ? patchQuery.data.message
     : patchQuery.isError ? "The workspace host could not read the diff." : undefined;
+  const pinnedTarget: z.infer<typeof reviewTarget> | undefined =
+    loadedPR && submitted ? { kind: "github", pullRequest: submitted, head: loadedPR.headSha, base: loadedPR.comparisonBaseSha }
+      : loadedLocal ? { kind: "local", snapshot: loadedLocal.snapshot.fingerprint } : undefined;
+  const loadSource = useRpc(reviewSource);
+  const sourceQuery = useQuery({
+    queryKey: ["paseo-lens", "source", host.id, workspaceId, pinnedTarget, sourceLocation],
+    queryFn: () => loadSource({ workspaceId, target: pinnedTarget!, location: sourceLocation! }),
+    enabled: !!pinnedTarget && !!sourceLocation && online,
+    staleTime: Infinity,
+    retry: false,
+  });
   const lineKey = JSON.stringify([loadedPR?.headSha ?? loadedLocal?.snapshot.head, selectedFile?.path]);
 
   function selectFile(path: string) {
+    setSourceLocation(undefined);
     setSelectedPath(path);
     setChangedPaths((current) => new Set([...current].filter((changed) => changed !== path)));
     setOpenCodeSignal((signal) => signal + 1);
@@ -144,6 +164,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     setUrl("");
     setSubmitted(undefined);
     setSelectedPath(undefined);
+    setSourceLocation(undefined);
   }
 
   return (
@@ -169,7 +190,21 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
       review={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>No review activity to show.</Text>}
     >
-      <ScrollView keyboardShouldPersistTaps="handled">
+      {sourceLocation && online ? (
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
+            <ReviewButton colors={colors} label="Back to diff" run={() => setSourceLocation(undefined)} />
+            <Text style={{ color: colors.foreground, flexShrink: 1 }}>
+              {sourceQuery.data?.kind === "text" ? sourceQuery.data.path : sourceLocation.path}
+              {` · ${sourceLocation.side === "old" ? "Base" : "Target"} · ${sourceLocation.line}:${sourceLocation.column}`}
+            </Text>
+          </View>
+          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} />
+            : <Text accessibilityRole={sourceQuery.isFetching ? undefined : "alert"} style={{ color: colors.foregroundMuted, padding: 12 }}>
+              {sourceQuery.isFetching ? "Reading source…" : sourceQuery.data?.kind === "unavailable" ? sourceQuery.data.message : "Source is unavailable."}
+            </Text>}
+        </View>
+      ) : <ScrollView keyboardShouldPersistTaps="handled">
         <View style={{ padding: 14, gap: 12, minWidth: 0 }}>
           {github && !loadedPR && (
             <>
@@ -215,6 +250,11 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
                   <ReviewButton key={mode} colors={colors} label={mode} selected={diffMode === mode} run={() => setDiffMode(mode)} />
                 ))}
               </View>
+              <ReviewButton colors={colors} label="Open source at active line" disabled={!activeLines[lineKey]}
+                run={() => {
+                  const active = activeLines[lineKey];
+                  if (active) setSourceLocation({ path: selectedFile.path, ...active, column: 1 });
+                }} />
               {patchQuery.isFetching && <Text style={{ color: colors.foregroundMuted }}>Reading diff…</Text>}
               {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
               {patch !== undefined && (
@@ -226,7 +266,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
           {!selectedFile && renderResult()}
           {loadedPR && <Text selectable style={{ color: colors.foregroundMuted }}>Review worktree · {loadedPR.worktree}</Text>}
         </View>
-      </ScrollView>
+      </ScrollView>}
     </ReviewLayout>
   );
 }

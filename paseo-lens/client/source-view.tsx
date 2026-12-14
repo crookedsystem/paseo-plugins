@@ -1,0 +1,38 @@
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { useMemo, useRef } from "react";
+import { ScrollView, Text, View } from "react-native";
+
+type Colors = PluginScreenProps["theme"]["colors"];
+
+export function SourceView({ text, line, column, colors }: {
+  text: string;
+  line: number;
+  column: number;
+  colors: Colors;
+}) {
+  const scroll = useRef<ScrollView>(null);
+  const lines = useMemo(() => text.replace(/\n$/, "").split("\n"), [text]);
+  return (
+    <ScrollView ref={scroll} style={{ flex: 1, minWidth: 0 }}>
+      {lines.map((value, index) => {
+        const number = index + 1;
+        const active = number === line;
+        const source = value.replace(/\r$/, "");
+        return (
+          <View
+            key={number}
+            onLayout={active ? ({ nativeEvent }) => scroll.current?.scrollTo({ y: Math.max(0, nativeEvent.layout.y - 70), animated: false }) : undefined}
+            style={{ flexDirection: "row", paddingVertical: 4, paddingHorizontal: 4, gap: 8, backgroundColor: active ? colors.surface2 : colors.surface0 }}
+          >
+            <Text style={{ width: 44, textAlign: "right", color: active ? colors.accent : colors.foregroundMuted, fontFamily: "monospace", fontSize: 11 }}>{number}</Text>
+            <Text selectable style={{ flex: 1, minWidth: 0, flexShrink: 1, color: colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
+              {active ? <>{source.slice(0, column - 1)}<Text style={{ backgroundColor: colors.accent, color: colors.accentForeground }}>
+                {source[column - 1] ?? " "}
+              </Text>{source.slice(column)}</> : source || " "}
+            </Text>
+          </View>
+        );
+      })}
+    </ScrollView>
+  );
+}

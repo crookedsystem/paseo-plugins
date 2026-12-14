@@ -1,6 +1,8 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { disposeGitHubReviews } from "./server/github-review";
 import { readGitHubPatch } from "./server/read-patch";
+import { disposeLocalSources, readGitHubSource, readLocalSource } from "./server/source-text";
+import { reviewSource } from "./shared/source-rpc";
 import { filePatch } from "./shared/file-patch";
 import { readReview } from "./server/read-review";
 import { openReview } from "./shared/review";
@@ -23,5 +25,20 @@ export default function contribute(server: PluginServerContext) {
       return { kind: "unavailable", message: "Could not read the diff for this file." } as const;
     }
   });
-  return disposeGitHubReviews;
+  server.handle(reviewSource, async ({ workspaceId, target, location }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    if (workspace?.id !== workspaceId || !workspace.workspaceDirectory || workspace.archivingAt || workspace.projectKind !== "git") {
+      return { kind: "unavailable", message: "The Git workspace is unavailable." } as const;
+    }
+    if (target.kind === "local") return readLocalSource(workspaceId, target.snapshot, location);
+    const result = await readReview({ workspaceId, pullRequest: target.pullRequest }, workspace);
+    if (result.kind !== "github" || result.pullRequest.headSha !== target.head || result.pullRequest.comparisonBaseSha !== target.base) {
+      return { kind: "unavailable", message: "The pinned pull request revision is unavailable." } as const;
+    }
+    const previous = result.pullRequest.files.find((file) => file.path === location.path)?.previousPath;
+    return readGitHubSource(result.pullRequest, { ...location, path: location.side === "old" && previous ? previous : location.path });
+  });
+  return async () => {
+    await Promise.all([disposeGitHubReviews(), disposeLocalSources()]);
+  };
 }

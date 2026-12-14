@@ -1,12 +1,10 @@
-import { execCommand } from "@getpaseo/plugin/server";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LocalReviewFile, LocalReviewSnapshot } from "../shared/local-review";
+import { reviewGit, reviewGitEnvironment } from "./review-git";
 
-const GIT_TIMEOUT_MS = 30_000;
-const MAX_DIFF_BYTES = 4 * 1024 * 1024;
 const DIFF_STATUS = {
   A: "added",
   M: "modified",
@@ -16,17 +14,14 @@ const DIFF_STATUS = {
 } as const;
 
 export async function readLocalReview(workspaceDirectory: string): Promise<LocalReviewSnapshot> {
-  const environment = gitEnvironment();
-  const run = async (args: string[], env = environment) => {
-    const { stdout } = await execCommand("git", ["-c", "core.fsmonitor=false", ...args], {
-      cwd: workspaceDirectory,
-      env,
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: MAX_DIFF_BYTES,
-    });
-    return stdout;
-  };
+  const capture = await captureLocalReview(workspaceDirectory);
+  await capture.dispose();
+  return capture.snapshot;
+}
 
+export async function captureLocalReview(workspaceDirectory: string) {
+  const environment = reviewGitEnvironment();
+  const run = reviewGit(workspaceDirectory, environment);
   const [headOutput, indexOutput, objectsOutput, configKeys] = await Promise.all([
     run(["rev-parse", "--verify", "HEAD^{commit}"]),
     run(["rev-parse", "--path-format=absolute", "--git-path", "index"]),
@@ -35,6 +30,7 @@ export async function readLocalReview(workspaceDirectory: string): Promise<Local
   ]);
   const head = headOutput.trim();
   const temp = await mkdtemp(join(tmpdir(), "paseo-lens-local-"));
+  const dispose = () => rm(temp, { recursive: true, force: true });
 
   try {
     const index = join(temp, "index");
@@ -46,45 +42,39 @@ export async function readLocalReview(workspaceDirectory: string): Promise<Local
       GIT_OBJECT_DIRECTORY: objects,
       GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objectsOutput.replace(/\n$/, "")),
     };
+    const snapshotGit = reviewGit(workspaceDirectory, snapshotEnv);
     try {
       await copyFile(indexOutput.replace(/\n$/, ""), index);
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
-      await run(["read-tree", head], snapshotEnv);
+      await snapshotGit(["read-tree", head]);
     }
 
     // Stage into the disposable index to freeze the final worktree bytes, including new files.
     // Disable repository hooks and external clean filters for this read-only capture.
-    await run([
+    await snapshotGit([
       "-c", "core.splitIndex=false",
       "-c", `core.hooksPath=${temp}`,
       ...disabledCleanFilters(configKeys),
       "add", "--all",
-    ], snapshotEnv);
-    const diff = await run([
+    ]);
+    const diff = await snapshotGit([
       "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
       "diff", "--cached", "--find-renames", "--raw", "--numstat", "--patch", "-z",
       "--no-abbrev", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color",
       "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=dirty",
       "--unified=3", head, "--",
-    ], snapshotEnv);
+    ]);
     const files = parseDiff(diff);
-    return { head, files, fingerprint: fingerprint([head, ...files.map((file) => file.fingerprint)]) };
-  } finally {
-    await rm(temp, { recursive: true, force: true });
+    const snapshot = { head, files, fingerprint: fingerprint([head, ...files.map((file) => file.fingerprint)]) };
+    return { snapshot, git: snapshotGit, dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
   }
 }
 
-function gitEnvironment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of [
-    "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS",
-  ]) {
-    delete env[key];
-  }
-  return { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" };
-}
+export type LocalReviewCapture = Awaited<ReturnType<typeof captureLocalReview>>;
 
 function disabledCleanFilters(configKeys: string): string[] {
   const drivers = new Set<string>();
