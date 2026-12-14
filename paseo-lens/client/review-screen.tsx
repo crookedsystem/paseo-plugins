@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
+import { ChangedFiles } from "./changed-files";
 import { ReviewLayout } from "./review-layout";
 
 export function ReviewScreen(props: PluginScreenProps) {
@@ -24,6 +25,8 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const { workspaceId, target } = params;
   const github = target === "github";
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
+  const [selectedPath, setSelectedPath] = useState<string>();
+  const [openCodeSignal, setOpenCodeSignal] = useState(0);
   const [url, setUrl] = useState("");
   const [submitted, setSubmitted] = useState<string>();
   const valid = githubReviewTarget.safeParse(url).success;
@@ -107,11 +110,20 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     : [loadedLocal?.workspace, loadedLocal && `HEAD ${loadedLocal.snapshot.head.slice(0, 8)} → Worktree snapshot`, host.label].filter(Boolean).join(" · ");
 
   const changedFiles = loadedPR?.files ?? loadedLocal?.snapshot.files;
+  const selectedFile = changedFiles?.find((file) => file.path === selectedPath || file.previousPath === selectedPath)
+    ?? changedFiles?.[0];
+
+  function selectFile(path: string) {
+    setSelectedPath(path);
+    setChangedPaths((current) => new Set([...current].filter((changed) => changed !== path)));
+    setOpenCodeSignal((signal) => signal + 1);
+  }
 
   function clearPullRequest() {
     updateRevision.reset();
     setUrl("");
     setSubmitted(undefined);
+    setSelectedPath(undefined);
   }
 
   return (
@@ -131,11 +143,9 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
             ] : []),
           ]
         : [{ label: "Refresh workspace", run: submit }]}
+      openCodeSignal={openCodeSignal}
       files={changedFiles
-        ? <ScrollView contentContainerStyle={{ gap: 8, padding: 12 }}>
-            {changedFiles.map((file) => <Text key={file.path} style={{ color: colors.foreground }}>{file.path}{changedPaths.has(file.path) ? " · Updated" : ""}</Text>)}
-            {!changedFiles.length && <Text style={{ color: colors.foregroundMuted }}>No changed files.</Text>}
-          </ScrollView>
+        ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={changedPaths} onSelect={selectFile} />
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
       review={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>No review activity to show.</Text>}
     >
@@ -168,6 +178,15 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
             <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>
               Could not refresh the worktree. The previous snapshot is still open.
             </Text>
+          )}
+          {selectedFile && (
+            <View style={{ gap: 6 }}>
+              <Text accessibilityRole="header" selectable style={{ color: colors.foreground, fontFamily: "monospace" }}>{selectedFile.path}</Text>
+              <Text style={{ color: colors.foregroundMuted }}>
+                {selectedFile.previousPath ? `Renamed from ${selectedFile.previousPath} · ` : ""}
+                {selectedFile.binary ? "Binary file" : `${selectedFile.status} · +${selectedFile.additions} −${selectedFile.deletions}`}
+              </Text>
+            </View>
           )}
           {renderResult()}
           {loadedPR && <Text selectable style={{ color: colors.foregroundMuted }}>Review worktree · {loadedPR.worktree}</Text>}

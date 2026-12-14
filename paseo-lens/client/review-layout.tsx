@@ -1,6 +1,6 @@
 import { type PluginScreenProps, useSettings } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, findNodeHandle, Platform, Pressable, Text, View } from "react-native";
 import { layoutSettings } from "../shared/layout-settings";
 
@@ -21,12 +21,13 @@ type ReviewLayoutProps = {
   primary?: ReviewAction & { disabled?: boolean };
   overflow: ReviewAction[];
   files: ReactNode;
+  openCodeSignal?: number;
   children: ReactNode;
   review: ReactNode;
 };
 
 export function ReviewLayout({
-  theme, hostCompact, title, subtitle, number, primary, overflow, files, children, review,
+  theme, hostCompact, title, subtitle, number, primary, overflow, files, openCodeSignal, children, review,
 }: ReviewLayoutProps) {
   const { colors } = theme;
   const settings = useSettings(layoutSettings);
@@ -34,6 +35,9 @@ export function ReviewLayout({
   const [pane, setPane] = useState<Pane>("Code");
   const [toolbar, setToolbar] = useState<"overflow" | "settings">();
   const codeTab = useRef<View>(null);
+  useEffect(() => {
+    if (openCodeSignal) setPane("Code");
+  }, [openCodeSignal]);
   const compact = hostCompact || (width !== undefined && width < 900);
   const showFiles = settings.status !== "ready" || settings.values.showFiles;
   const showReview = settings.status !== "ready" || settings.values.showReview;
