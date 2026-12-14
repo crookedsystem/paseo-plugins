@@ -1,7 +1,9 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { registerReviewKeymap } from "./client/review-keymap";
 import { ReviewScreen } from "./client/review-screen";
 
 export default function contribute(client: PluginClientContext) {
+  const removeKeymap = registerReviewKeymap(client);
   const removeScreen = client.addScreen({
     id: "review",
     title: "Paseo Lens",
@@ -31,5 +33,6 @@ export default function contribute(client: PluginClientContext) {
     removePullRequest();
     removeLocal();
     removeScreen();
+    removeKeymap();
   };
 }

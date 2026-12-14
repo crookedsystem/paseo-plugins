@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { GitHubReviewDetails } from "../shared/github-review";
 import { readReview } from "../server/read-review";
+import { disposeLocalSources } from "../server/source-text";
 import { openReview } from "../shared/review";
 
 const workspace = {
@@ -58,7 +59,7 @@ test("missing, mismatched, archiving and non-Git workspaces cannot run commands"
 
 test("local review reads the selected detached worktree and preserves its edits", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "review-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(async () => { await disposeLocalSources(); rmSync(root, { recursive: true, force: true }); });
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "-q");
   const checkout = join(root, "review");
