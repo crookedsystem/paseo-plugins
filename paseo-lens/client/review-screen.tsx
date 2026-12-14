@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
-import { openReview } from "../shared/review";
+import { openReview, type Review } from "../shared/review";
 import { ReviewLayout } from "./review-layout";
 
 export function ReviewScreen(props: PluginScreenProps) {
@@ -39,6 +39,21 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     refetchOnWindowFocus: false,
     networkMode: "always",
   });
+  const [changedPaths, setChangedPaths] = useState<Set<string>>(new Set());
+  const refreshLocal = useMutation({
+    mutationFn: () => load({ workspaceId }),
+    onSuccess(next) {
+      if (next.kind !== "local") return;
+      const previous = queryClient.getQueryData<Review>(queryKey);
+      if (previous?.kind === "local") {
+        const fingerprints = new Map(previous.snapshot.files.map((file) => [file.path, file.fingerprint]));
+        setChangedPaths((current) => new Set(next.snapshot.files
+          .filter((file) => fingerprints.get(file.path) !== file.fingerprint || current.has(file.path))
+          .map((file) => file.path)));
+      }
+      queryClient.setQueryData(queryKey, next);
+    },
+  });
   const updateRevision = useMutation({
     mutationFn: (pullRequest: string) => load({ workspaceId, pullRequest, refreshPullRequest: true }),
     onSuccess(next, requested) {
@@ -50,7 +65,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const result = review.isError
     ? { kind: "unavailable" as const, message: "Cannot reach the review service. Check the host connection and try again." }
     : review.data;
-  const busy = review.isFetching || updateRevision.isPending;
+  const busy = review.isFetching || updateRevision.isPending || refreshLocal.isPending;
   const unavailable = result?.kind === "unavailable";
   const action = github && !submitted ? "Open PR" : "Refresh";
   const disabled = !online || busy || (github && !valid);
@@ -68,13 +83,18 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     if (!result) return null;
 
     return <Text style={{ color: colors.foregroundMuted }}>
-      {result.kind === "local" ? "Local diffs are not available yet." : `${result.pullRequest.files.length} changed files`}
+      {result.kind === "local"
+        ? result.snapshot.files.length
+          ? `${result.snapshot.files.length} changed files`
+          : "Clean worktree. There are no changes against HEAD."
+        : `${result.pullRequest.files.length} changed files`}
     </Text>;
   }
 
   function submit() {
     if (disabled) return;
     if (github && url.trim() !== submitted) setSubmitted(url.trim());
+    else if (!github && review.data?.kind === "local") refreshLocal.mutate();
     else void review.refetch();
   }
 
@@ -84,7 +104,9 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const title = loadedPR?.title ?? (github ? "Open GitHub pull request" : "Current changes");
   const subtitle = loadedPR
     ? [loadedPR.draft ? "Draft" : loadedPR.state.toLowerCase(), loadedPR.repository, `${loadedPR.headSha.slice(0, 8)} → ${loadedPR.baseRef}`, loadedPR.author].filter(Boolean).join(" · ")
-    : [loadedLocal?.workspace, loadedLocal && `HEAD · ${loadedLocal.head}`, host.label].filter(Boolean).join(" · ");
+    : [loadedLocal?.workspace, loadedLocal && `HEAD ${loadedLocal.snapshot.head.slice(0, 8)} → Worktree snapshot`, host.label].filter(Boolean).join(" · ");
+
+  const changedFiles = loadedPR?.files ?? loadedLocal?.snapshot.files;
 
   function clearPullRequest() {
     updateRevision.reset();
@@ -109,10 +131,10 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
             ] : []),
           ]
         : [{ label: "Refresh workspace", run: submit }]}
-      files={loadedPR
+      files={changedFiles
         ? <ScrollView contentContainerStyle={{ gap: 8, padding: 12 }}>
-            {loadedPR.files.map((file) => <Text key={file.path} style={{ color: colors.foreground }}>{file.path}</Text>)}
-            {!loadedPR.files.length && <Text style={{ color: colors.foregroundMuted }}>No changed files.</Text>}
+            {changedFiles.map((file) => <Text key={file.path} style={{ color: colors.foreground }}>{file.path}{changedPaths.has(file.path) ? " · Updated" : ""}</Text>)}
+            {!changedFiles.length && <Text style={{ color: colors.foregroundMuted }}>No changed files.</Text>}
           </ScrollView>
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
       review={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>No review activity to show.</Text>}
@@ -140,6 +162,11 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
           {(updateRevision.isError || updateRevision.data?.kind === "unavailable") && (
             <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>
               {updateRevision.data?.kind === "unavailable" ? updateRevision.data.message : "Cannot open the latest revision."}
+            </Text>
+          )}
+          {(refreshLocal.isError || refreshLocal.data?.kind === "unavailable") && (
+            <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>
+              Could not refresh the worktree. The previous snapshot is still open.
             </Text>
           )}
           {renderResult()}

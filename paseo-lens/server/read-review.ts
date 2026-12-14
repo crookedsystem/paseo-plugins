@@ -1,8 +1,9 @@
 import type { RpcInput } from "@getpaseo/plugin";
-import { execCommand } from "@getpaseo/plugin/server";
 import type { openReview, Review } from "../shared/review";
 
 import { GitHubReviewError, readGitHubReview } from "./github-review";
+
+import { readLocalReview } from "./local-review";
 
 interface Workspace {
   id: string;
@@ -16,7 +17,7 @@ interface Workspace {
 export async function readReview(
   { workspaceId, pullRequest, refreshPullRequest }: RpcInput<typeof openReview>,
   workspace: Workspace | null,
-  run = execCommand,
+  captureLocal = readLocalReview,
   lookupPullRequest = readGitHubReview,
 ): Promise<Review> {
   if (
@@ -43,9 +44,8 @@ export async function readReview(
   }
 
   try {
-    const { stdout } = await run("git", ["rev-parse", "--short", "HEAD"], { cwd, timeout: 5000 });
-    return { kind: "local", workspace: name, head: stdout.trim() };
+    return { kind: "local", workspace: name, snapshot: await captureLocal(cwd) };
   } catch {
-    return { kind: "unavailable", message: "Cannot read HEAD. Check Git and open a checkout with a commit." };
+    return { kind: "unavailable", message: "Cannot capture worktree changes. Check Git and open a checkout with a commit." };
   }
 }

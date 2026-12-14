@@ -1,6 +1,7 @@
 import { defineRpc, type RpcOutput } from "@getpaseo/plugin";
 import { z } from "zod";
 
+import { localReviewSnapshot } from "./local-review";
 import { githubReviewDetails, githubReviewTarget } from "./github-review";
 
 export const openReview = defineRpc({
@@ -11,7 +12,7 @@ export const openReview = defineRpc({
     refreshPullRequest: z.boolean().optional(),
   }),
   output: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("local"), workspace: z.string(), head: z.string().min(1) }),
+    z.object({ kind: z.literal("local"), workspace: z.string(), snapshot: localReviewSnapshot }),
     z.object({ kind: z.literal("github"), workspace: z.string(), pullRequest: githubReviewDetails }),
     z.object({ kind: z.literal("unavailable"), message: z.string() }),
   ]),

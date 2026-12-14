@@ -72,7 +72,10 @@ test("local review reads the selected detached worktree and preserves its edits"
   commit("Different main checkout");
   writeFileSync(join(checkout, "notes.txt"), "unfinished");
   const result = await readReview(local, { ...context, workspaceDirectory: checkout });
-  assert.deepEqual(result, { kind: "local", workspace: "Sample", head });
+  assert.equal(result.kind, "local");
+  assert.equal(result.workspace, "Sample");
+  assert(result.snapshot.head.startsWith(head));
+  assert.deepEqual(result.snapshot.files.map(({ path }) => path), ["notes.txt"]);
   assert.equal(git("-C", checkout, "status", "--porcelain"), "?? notes.txt");
 });
 
