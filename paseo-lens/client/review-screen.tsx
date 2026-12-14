@@ -1,7 +1,7 @@
 import { type PluginScreenProps, useHosts, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Linking, ScrollView, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
 import { reviewBlame } from "../shared/blame-rpc";
@@ -12,6 +12,8 @@ import { reviewSource, type reviewTarget } from "../shared/source-rpc";
 import type { SourceLocation } from "../shared/source-text";
 import type { z } from "zod";
 import { SourceView } from "./source-view";
+import { parseReviewRange, reviewRangeScrollDelta, type ReviewLinePosition } from "../shared/review-range";
+import { useReviewRange } from "./use-review-range";
 import { draftSettings, type DraftAnchor, type ReviewDraft } from "../shared/drafts";
 import { DraftComposer, DraftList } from "./review-drafts";
 import { parsePatch } from "../shared/patch";
@@ -48,6 +50,21 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const [diffModeOverride, setDiffMode] = useState<DiffMode>();
   const diffMode = diffModeOverride ?? preferences?.diffMode ?? "Unified";
   const activeEditor = useRef<View>(null);
+  const diffScroll = useRef<ScrollView>(null);
+  const diffScrollSurface = useRef<View>(null);
+  const scrollY = useRef(0);
+  const scrollMax = useRef(0);
+  const scrollBox = useRef({ y: 0, height: 0 });
+  const range = useReviewRange({
+    scrollAtEdge(point) {
+      const box = scrollBox.current;
+      const delta = reviewRangeScrollDelta(point.y, box.y, box.y + box.height);
+      const next = Math.max(0, Math.min(scrollMax.current, scrollY.current + delta));
+      if (next === scrollY.current) return false;
+      diffScroll.current?.scrollTo({ y: next, animated: false });
+      return true;
+    },
+  });
   const draftsStore = useSettings(draftSettings);
   const [draftAnchor, setDraftAnchor] = useState<DraftAnchor>();
   const [draftError, setDraftError] = useState<string>();
@@ -202,6 +219,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   function selectFile(path: string) {
     setSourceLocation(undefined);
     setDraftAnchor(undefined);
+    range.clear();
     if (historySha) setHistoryPath(path);
     else setSelectedPath(path);
     setChangedPaths((current) => new Set([...current].filter((changed) => changed !== path)));
@@ -211,6 +229,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   function selectCommit(sha: string | undefined) {
     setShowBlame(false);
     setDraftAnchor(undefined);
+    range.clear();
     setHistorySha(sha);
     setSourceLocation(undefined);
     if (sha) setHistoryPath(selectedFile?.path);
@@ -258,21 +277,33 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     return side === "old" ? loadedLocal?.snapshot.head : loadedLocal?.snapshot.fingerprint;
   }
 
+  function selectable(position: ReviewLinePosition) {
+    if (draftAnchor?.source && sourceQuery.data?.kind === "text" && draftAnchor.side === position.side) {
+      return position.line <= sourceQuery.data.text.replace(/\n$/, "").split("\n").length;
+    }
+    return !!patch && parsePatch(patch).some((hunk) => hunk.lines.some((line) =>
+      (position.side === "old" ? line.oldLine : line.newLine) === position.line));
+  }
+
   function composeDraft(location: SourceLocation | undefined = sourceLocation) {
-    const current = location ?? (selectedFile && activeLines[lineKey] ? { path: selectedFile.path, ...activeLines[lineKey], column: 1 } : undefined);
+    const selectedRange = !location ? range.range : undefined;
+    const selected = selectedRange ? { side: selectedRange.side, line: selectedRange.start } : activeLines[lineKey];
+    const current = location ?? (selectedFile && selected ? { path: selectedFile.path, ...selected, column: 1 } : undefined);
     if (!current) return;
     const revision = currentRevision(current.side);
     if (!revision) return;
     setDraftError(undefined);
     setDraftAnchor({
-      path: current.path, revision, side: current.side, startLine: current.line, endLine: current.line,
+      path: current.path, revision, side: current.side, startLine: current.line, endLine: selectedRange?.end ?? current.line,
       localOnly: !loadedPR || !!location || !!historySha, source: !!location, head: loadedPR?.headSha,
     });
   }
 
-  async function saveDraft(body: string) {
+  async function saveDraft(body: string, start: string, end: string) {
     if (!draftAnchor || draftsStore.status !== "ready") return false;
-    const draft = { ...draftAnchor, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, body };
+    const normalized = parseReviewRange(draftAnchor.side, start, end, selectable);
+    if (!normalized) return false;
+    const draft = { ...draftAnchor, startLine: normalized.start, endLine: normalized.end, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, body };
     const saved = await saveDrafts([...drafts, draft]);
     if (saved) setDraftAnchor(undefined);
     return saved;
@@ -293,6 +324,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       return;
     }
     selectFile(draft.path);
+    range.restore({ side: draft.side, start: draft.startLine, end: draft.endLine });
     if (draft.source) setSourceLocation({ path: draft.path, side: draft.side, line: draft.startLine, column: 1 });
     const key = JSON.stringify([historySha ?? loadedPR?.headSha ?? loadedLocal?.snapshot.head, draft.path]);
     setActiveLines((current) => ({ ...current, [key]: { side: draft.side, line: draft.startLine } }));
@@ -308,13 +340,29 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     }),
     nextFile: () => moveFile(1), previousFile: () => moveFile(-1),
     ...(selectedFile && !selectedFile.binary && { openSource: openSelectedSource }),
-    ...(activeLines[lineKey] && { addComment: () => composeDraft(undefined) }),
+    ...(activeLines[lineKey] && {
+      addComment: () => composeDraft(undefined),
+      startRange: () => range.select(activeLines[lineKey]),
+      extendRangeDown: () => extendRange(1),
+      extendRangeUp: () => extendRange(-1),
+    }),
     shortcuts: () => setShowShortcutHelp(true),
   };
+
+  function extendRange(direction: number) {
+    const active = activeLines[lineKey];
+    if (!active) return;
+    const next = { side: active.side, line: active.line + direction };
+    if (!selectable(next)) return;
+    if (!range.range) range.select(active);
+    range.extend(next);
+    selectEditorLine(next);
+  }
 
   function clearPullRequest() {
     updateRevision.reset();
     setDraftAnchor(undefined);
+    range.clear();
     setHistorySha(undefined);
     setShowHistory(false);
     setUrl("");
@@ -394,7 +442,16 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             </Text>}
         </View>
       ) : <ReviewKeyboardRegion colors={colors} focusRef={activeEditor} handlers={keyHandlers} enabled={!!preferences?.vim && !!patch && !draftAnchor}>
-        <ScrollView keyboardShouldPersistTaps="handled">
+        <View ref={diffScrollSurface} style={{ flex: 1, minHeight: 0 }} onLayout={(event) => {
+            scrollBox.current.height = event.nativeEvent.layout.height;
+            diffScrollSurface.current?.measureInWindow((_x, y, _width, height) => { scrollBox.current = { y, height }; });
+          }}>
+        <ScrollView ref={diffScroll} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
+          onContentSizeChange={(_width, height) => { scrollMax.current = Math.max(0, height - scrollBox.current.height); }}
+          onScroll={({ nativeEvent }) => {
+            scrollY.current = nativeEvent.contentOffset.y;
+            range.onScrollOffset(scrollY.current);
+          }}>
         <View style={{ padding: 14, gap: 12, minWidth: 0 }}>
           {github && !loadedPR && (
             <>
@@ -450,13 +507,20 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
                   <ReviewButton key={mode} colors={colors} label={mode} selected={diffMode === mode} run={() => setDiffMode(mode)} />
                 ))}
               </View>
-              {activeLines[lineKey] && !draftAnchor && <ReviewButton colors={colors} label="Add comment" run={() => composeDraft()} />}
+              {range.range && !draftAnchor && (
+                <Pressable accessibilityRole="button" accessibilityLabel="Add comment"
+                  {...range.commentButtonProps(() => composeDraft())}
+                  style={{ alignSelf: "flex-start", padding: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 6 }}>
+                  <Text style={{ color: colors.foreground }}>Add comment</Text>
+                </Pressable>
+              )}
               {patchQuery.isFetching && <Text style={{ color: colors.foregroundMuted }}>Reading diff…</Text>}
               {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
               {patch !== undefined && (
-                <DiffView key={lineKey} colors={colors} patch={patch} mode={diffMode} active={activeLines[lineKey]}
+                <DiffView key={lineKey} range={range} colors={colors} patch={patch} mode={diffMode} active={activeLines[lineKey]}
                   onActivate={(position) => {
                     selectEditorLine(position);
+                    range.select(position);
                     if (preferences?.vim) activeEditor.current?.focus();
                   }} />
               )}
@@ -465,7 +529,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           {!selectedFile && renderResult()}
           {loadedPR && <Text selectable style={{ color: colors.foregroundMuted }}>Review worktree · {loadedPR.worktree}</Text>}
         </View>
-      </ScrollView></ReviewKeyboardRegion>}
+      </ScrollView></View></ReviewKeyboardRegion>}
     </ReviewLayout>
   );
 }

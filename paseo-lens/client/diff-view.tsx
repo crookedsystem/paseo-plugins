@@ -2,18 +2,22 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { alignSplitLines, parsePatch, type DiffLine } from "../shared/patch";
+import { isLineInReviewRange } from "../shared/review-range";
+import { ReviewRangeHandle } from "./review-range-handle";
+import type { useReviewRange } from "./use-review-range";
 import { ReviewButton } from "./review-layout";
 
 type Colors = PluginScreenProps["theme"]["colors"];
 export type DiffMode = "Unified" | "Split";
 export type LinePosition = { side: "old" | "new"; line: number };
 
-export function DiffView({ patch, colors, mode, active, onActivate }: {
+export function DiffView({ patch, colors, mode, active, onActivate, range }: {
   patch: string;
   colors: Colors;
   mode: DiffMode;
   active: LinePosition | undefined;
   onActivate(position: LinePosition): void;
+  range: ReturnType<typeof useReviewRange>;
 }) {
   const hunks = useMemo(() => parsePatch(patch), [patch]);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
@@ -46,11 +50,11 @@ export function DiffView({ patch, colors, mode, active, onActivate }: {
             </View>
             {mode === "Split" ? alignSplitLines(lines).map((row, rowIndex) => (
               <View key={rowIndex} style={{ flexDirection: "row", minWidth: 0 }}>
-                <DiffCell line={row.old} side="old" {...{ colors, active, onActivate }} />
-                <DiffCell line={row.new} side="new" {...{ colors, active, onActivate }} />
+                <DiffCell line={row.old} side="old" {...{ colors, active, onActivate, range }} />
+                <DiffCell line={row.new} side="new" {...{ colors, active, onActivate, range }} />
               </View>
             )) : lines.map((line, lineIndex) => (
-              <DiffCell key={lineIndex} line={line} side={line.kind === "delete" ? "old" : "new"} unified {...{ colors, active, onActivate }} />
+              <DiffCell key={lineIndex} line={line} side={line.kind === "delete" ? "old" : "new"} unified {...{ colors, active, onActivate, range }} />
             ))}
           </View>
         );
@@ -59,30 +63,33 @@ export function DiffView({ patch, colors, mode, active, onActivate }: {
   );
 }
 
-function DiffCell({ line, side, unified, colors, active, onActivate }: {
+function DiffCell({ line, side, unified, colors, active, onActivate, range }: {
   line?: DiffLine;
   side: LinePosition["side"];
   unified?: boolean;
   colors: Colors;
   active: LinePosition | undefined;
   onActivate(position: LinePosition): void;
+  range: ReturnType<typeof useReviewRange>;
 }) {
   if (!line) return <View style={{ flex: 1, backgroundColor: colors.surface1 }} />;
   const currentLine = side === "old" ? line.oldLine : line.newLine;
-  const selected = active?.side === side && active.line === currentLine;
+  const position = currentLine === undefined ? undefined : { side, line: currentLine };
+  const alternate = unified && line.kind === "context" && line.oldLine !== undefined ? { side: "old" as const, line: line.oldLine } : undefined;
+  const selected = (active?.side === side && active.line === currentLine)
+    || (!!position && isLineInReviewRange(range.range, position))
+    || (!!alternate && isLineInReviewRange(range.range, alternate));
   const markColor = line.kind === "add" ? colors.statusSuccess : line.kind === "delete" ? colors.statusDanger : colors.foregroundMuted;
-  const coordinate = (number: number | undefined, target: LinePosition["side"]) => (
-    <Text
-      onPress={number !== undefined ? (event) => {
-        event.stopPropagation();
-        onActivate({ side: target, line: number });
-      } : undefined}
-      accessibilityLabel={number !== undefined ? `${target} line ${number}` : undefined}
-      style={{ color: active?.side === target && active.line === number ? colors.accent : colors.foregroundMuted, width: 30, textAlign: "right", fontFamily: "monospace", fontSize: 10 }}
-    >{number}</Text>
-  );
+  const coordinate = (number: number | undefined, target: LinePosition["side"]) => {
+    const style = { width: 26, textAlign: "right" as const, color: colors.foregroundMuted, fontSize: 10, fontFamily: "monospace" };
+    if (number === undefined) return <Text style={style} />;
+    return <ReviewRangeHandle controller={range} position={{ side: target, line: number }}
+      label={`Select ${target} line ${number}`}><Text style={style}>{number}</Text></ReviewRangeHandle>;
+  };
 
   return (
+    <View {...(position ? range.rowProps(position, alternate) : {})}
+      style={{ flex: 1, minWidth: 0 }}>
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${side} line ${currentLine}: ${line.text}`}
@@ -102,6 +109,11 @@ function DiffCell({ line, side, unified, colors, active, onActivate }: {
         {line.text.length ? line.text.replace(/\t/g, "    ") : " "}
         {line.noNewline && <Text style={{ color: colors.foregroundMuted }}>  ⏎</Text>}
       </Text>
+      {position && <ReviewRangeHandle controller={range} position={position} label={`Range handle for ${side} line ${currentLine}`}
+        style={{ minWidth: 26, minHeight: 22, alignItems: "center", justifyContent: "center" }}>
+        <Text style={{ color: colors.accent, fontSize: 14 }}>+</Text>
+      </ReviewRangeHandle>}
     </Pressable>
+    </View>
   );
 }
