@@ -20,6 +20,8 @@ export const REVIEW_KEYMAP = {
   quickInfo: { action: "editor.symbol-info", label: "Quick info", combo: "G H" },
   navigateBack: { action: "editor.location-back", label: "Back to previous location", combo: "G B" },
   navigateForward: { action: "editor.location-forward", label: "Forward to next location", combo: "G F" },
+  expandSyntax: { action: "editor.syntax-expand", label: "Expand syntax selection", combo: "Shift+Alt+ArrowRight" },
+  toggleFolding: { action: "editor.folding-toggle", label: "Toggle code folding controls", combo: "Z A" },
   shortcuts: { action: "editor.shortcuts-open", label: "Keyboard shortcuts", combo: "Shift+/" },
 } as const;
 
