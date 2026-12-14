@@ -19,6 +19,8 @@ import type { z } from "zod";
 import { SourceView } from "./source-view";
 import { parseReviewRange, reviewRangeScrollDelta, type ReviewLinePosition } from "../shared/review-range";
 import { useReviewRange } from "./use-review-range";
+import { readViewed, writeViewed } from "../shared/viewed-rpc";
+import { useGitHubViewed } from "./github-viewed";
 import { viewedProgress, viewedSettings } from "../shared/viewed";
 import { draftSettings, type DraftAnchor, type ReviewDraft } from "../shared/drafts";
 import { DraftComposer, DraftList } from "./review-drafts";
@@ -245,9 +247,39 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const fileRevisions = new Map((changedFiles ?? []).map((file) => [
     file.path, "fingerprint" in file ? file.fingerprint : loadedPR?.headSha ?? "",
   ]));
-  const { viewed, updated: viewedAgain } = viewedProgress(fileRevisions, savedViewed);
+  const { viewed: deviceViewed, updated: deviceUpdated } = viewedProgress(fileRevisions, savedViewed);
+  const githubViewedMode = !!loadedPR && !historySha && preferences?.viewedMode === "github";
+  const readRemoteViewed = useRpc(readViewed);
+  const writeRemoteViewed = useRpc(writeViewed);
+  const githubViewed = useGitHubViewed({
+    enabled: githubViewedMode && online && !stale,
+    scopedKey: viewedKey, headSha: loadedPR?.headSha ?? "",
+    async read() {
+      const result = await readRemoteViewed({ workspaceId, target: pinnedTarget! });
+      if (result.kind === "unavailable") throw new Error(result.message);
+      return result;
+    },
+    async write(change) {
+      const result = await writeRemoteViewed({ workspaceId, target: pinnedTarget!, change });
+      if (result.kind === "unavailable") throw new Error(result.message);
+      return result;
+    },
+  });
+  const viewed = githubViewedMode
+    ? new Set([...githubViewed.files].filter(([, status]) => status === "VIEWED").map(([path]) => path))
+    : deviceViewed;
+  const viewedAgain = githubViewedMode
+    ? new Set([...githubViewed.files].filter(([, status]) => status === "DISMISSED").map(([path]) => path))
+    : deviceUpdated;
+  const viewedPending = githubViewedMode
+    ? githubViewed.pending || !githubViewed.accountId || !online || !!stale
+    : viewedStore.saving || viewedStore.status !== "ready";
 
   async function toggleViewed(path: string) {
+    if (githubViewedMode) {
+      await githubViewed.toggle(path, !viewed.has(path));
+      return;
+    }
     const signature = fileRevisions.get(path);
     if (!signature || viewedStore.status !== "ready" || viewedStore.saving) return;
     const next = { ...savedViewed };
@@ -480,11 +512,14 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           ]
         : [{ label: "Refresh workspace", run: submit }]}
       preferences={<ReviewPreferences colors={colors} settings={settings}
+        github={githubViewedMode && githubViewed.account ? <Text style={{ color: colors.foregroundMuted }}>
+          Sharing Viewed with GitHub as {githubViewed.account}.
+        </Text> : undefined}
         shortcuts={<ReviewButton colors={colors} label="Show review shortcuts" run={() => setShowShortcutHelp(true)} />} />}
       openCodeSignal={openCodeSignal} openReviewSignal={openReviewSignal}
       files={changedFiles
         ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={new Set([...changedPaths, ...viewedAgain])} onSelect={selectFile}
-            viewed={viewed} viewedPending={viewedStore.saving || viewedStore.status !== "ready"} onViewed={(path) => void toggleViewed(path)} />
+            viewed={viewed} viewedPending={viewedPending} onViewed={(path) => void toggleViewed(path)} />
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
       review={loadedPR
         ? <ReviewActivity colors={colors} busy={activity.isFetching} tab={activityTab} onTab={setActivityTab} onOpen={openGitHubThread}
@@ -515,6 +550,11 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           newRequestId={async () => (await allocateAttempt({})).id}
           getAccess={readPublishAccess} publish={publish} onPublished={(receipt) => void reviewPublished(receipt)}
           onClose={() => setShowPublish(false)} />
+      )}
+      {githubViewedMode && (githubViewed.pending || githubViewed.error || stale) && (
+        <Text accessibilityRole={githubViewed.error || stale ? "alert" : undefined} style={{ color: colors.statusWarning, padding: 6 }}>
+          {stale ? "Refresh the pull request before syncing Viewed." : githubViewed.pending ? "Updating Viewed on GitHub…" : githubViewed.error instanceof Error ? githubViewed.error.message : githubViewed.error}
+        </Text>
       )}
       {viewedError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning, padding: 6 }}>{viewedError}</Text>}
       {draftError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning, padding: 6 }}>{draftError}</Text>}
@@ -602,7 +642,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <Text accessibilityRole="header" selectable style={{ color: colors.foreground, fontFamily: "monospace", flexShrink: 1 }}>{selectedFile.path}</Text>
                 <ReviewButton colors={colors} label="Viewed" selected={viewed.has(selectedFile.path)}
-                  disabled={viewedStore.saving || viewedStore.status !== "ready"} run={() => void toggleViewed(selectedFile.path)} />
+                  disabled={viewedPending} run={() => void toggleViewed(selectedFile.path)} />
               </View>
               <Text style={{ color: colors.foregroundMuted }}>
                 {selectedFile.previousPath ? `Renamed from ${selectedFile.previousPath} · ` : ""}

@@ -9,6 +9,7 @@ export const layoutSettings = defineSettings({
     diffMode: z.enum(["Unified", "Split"]).default("Unified"),
     appearance: z.enum(["System", "Light", "Dark"]).default("System"),
     vim: z.boolean().default(false),
+    viewedMode: z.enum(["browser", "github"]).default("browser"),
     showFiles: z.boolean().default(true),
     showReview: z.boolean().default(true),
   }),

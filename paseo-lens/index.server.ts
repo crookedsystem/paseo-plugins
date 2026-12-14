@@ -11,6 +11,8 @@ import { reviewCommit, reviewHistory } from "./shared/history-rpc";
 import { GitHubApiError } from "./server/github-api";
 
 import { publishGitHubReview, readGitHubPublishAccess } from "./server/github-publish";
+import { readGitHubViewed, setGitHubViewed } from "./server/github-viewed";
+import { readViewed, writeViewed } from "./shared/viewed-rpc";
 import { newPublishAttempt, publishAccess, publishReview } from "./shared/publish-rpc";
 import { readGitHubThreads } from "./server/github-threads";
 import { reviewFeedback } from "./shared/feedback-rpc";
@@ -128,6 +130,28 @@ export default function contribute(server: PluginServerContext) {
       if (receipt) return { kind: "published", ...receipt } as const;
     } catch (error) {
       return { kind: "unavailable", message: error instanceof GitHubApiError ? error.message : "GitHub did not confirm submission. Check submission before retrying." } as const;
+    }
+    return { kind: "unavailable", message: "The pinned GitHub review is unavailable." } as const;
+  });
+  server.handle(readViewed, async ({ workspaceId, target }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    try {
+      const viewed = await withPinnedReview(workspaceId, workspace, target, (review) =>
+        review.kind === "github" ? readGitHubViewed(review.pullRequest) : Promise.resolve(undefined));
+      if (viewed) return { kind: "viewed", ...viewed } as const;
+    } catch (error) {
+      return { kind: "unavailable", message: error instanceof GitHubApiError ? error.message : "Could not read GitHub Viewed state." } as const;
+    }
+    return { kind: "unavailable", message: "The pinned GitHub review is unavailable." } as const;
+  });
+  server.handle(writeViewed, async ({ workspaceId, target, change }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    try {
+      const viewed = await withPinnedReview(workspaceId, workspace, target, (review) =>
+        review.kind === "github" ? setGitHubViewed(review.pullRequest, change) : Promise.resolve(undefined));
+      if (viewed) return { kind: "viewed", ...viewed } as const;
+    } catch (error) {
+      return { kind: "unavailable", message: error instanceof GitHubApiError ? error.message : "Could not update GitHub Viewed state." } as const;
     }
     return { kind: "unavailable", message: "The pinned GitHub review is unavailable." } as const;
   });
