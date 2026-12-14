@@ -481,7 +481,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setNavigation({
       title: "Symbol actions", origin: location, targets: [],
       details: <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"], ["relatedTests", "Related tests"], ["testSubject", "Test subject"]] as const)
+        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"], ["relatedTests", "Related tests"], ["testSubject", "Test subject"], ["valueToHere", "Value flow to here"], ["valueFromHere", "Value flow from here"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
         <ReviewButton colors={colors} label="Problems" run={() => void openProblems(location)} />
@@ -667,6 +667,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (!navigation) return;
     setBackStack((previous) => [...previous.slice(-24), jumpState()]);
     setForwardStack([]);
+    setSymbolLocation(undefined);
     setSourceLocation({ path: target.path, side: navigation.origin.side, line: target.line, column: target.column });
     setShowHistory(false);
     setShowBlame(false);
@@ -687,6 +688,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (historySha) setHistoryPath(entry.path);
     else setSelectedPath(entry.path);
     savedScroll.current = entry.scroll;
+    setSymbolLocation(undefined);
     setSourceLocation(entry.source);
   }
 

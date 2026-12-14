@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { languageCommand } from "../shared/language-rpc";
+import { findValueFlow } from "./value-flow";
 import { findTestRelationships } from "./test-relationships";
 import { readCommitReview } from "./history";
 import { LanguageServerPool, lspUriToPath } from "./language-server";
@@ -31,6 +32,12 @@ export class ReviewLanguage {
           if (analysis.status !== "ready") return analysis;
           const value = z.json().parse({ results: analysis.results, limitation: analysis.limitation });
           return { status: "ready", features: ["relatedTests", "testSubject"], value };
+        }
+        if (request.method === "valueToHere" || request.method === "valueFromHere") {
+          const flow = await findValueFlow(target, position, request.method === "valueToHere" ? "to" : "from");
+          if (flow.status !== "ready") return flow;
+          const value = z.json().parse({ results: flow.results, limitation: flow.limitation });
+          return { status: "ready", features: ["valueToHere", "valueFromHere"], value };
         }
         const result = request.method
           ? await this.pool.request(target, {
