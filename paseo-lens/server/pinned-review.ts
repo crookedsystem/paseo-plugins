@@ -1,7 +1,8 @@
 import type { z } from "zod";
+import { resolvePinnedGitHubReview } from "./github-review";
 import type { GitHubReviewDetails } from "../shared/github-review";
 import type { reviewTarget } from "../shared/source-rpc";
-import { readReview, type Workspace } from "./read-review";
+import type { Workspace } from "./read-review";
 import { withLocalSourceCapture } from "./source-text";
 
 export type ReviewTarget = z.infer<typeof reviewTarget>;
@@ -21,11 +22,7 @@ export async function withPinnedReview<T>(
     return withLocalSourceCapture(workspaceId, target.snapshot, ({ snapshot }) =>
       use({ kind: "local", directory, revision: snapshot.head, snapshot: target.snapshot }));
   }
-  const lookup = await readReview({ workspaceId, pullRequest: target.pullRequest }, workspace);
-  if (lookup.kind !== "github" || lookup.pullRequest.headSha !== target.head || lookup.pullRequest.comparisonBaseSha !== target.base) {
-    return;
-  }
-  return use({
-    kind: "github", directory: lookup.pullRequest.worktree, revision: lookup.pullRequest.headSha, pullRequest: lookup.pullRequest,
-  });
+  const pullRequest = await resolvePinnedGitHubReview(directory, target.pullRequest, target.head, target.base);
+  if (!pullRequest) return;
+  return use({ kind: "github", directory: pullRequest.worktree, revision: pullRequest.headSha, pullRequest });
 }
