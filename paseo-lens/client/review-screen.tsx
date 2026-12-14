@@ -12,6 +12,7 @@ import { parseDocumentSymbols, parseWorkspaceSymbols } from "../shared/review-sy
 import { SymbolsInspector } from "./symbols-inspector";
 import { LanguageInfo } from "./language-info";
 import { NavigationPanel } from "./navigation-panel";
+import { parseFoldingRanges, parseSelectionRanges } from "../shared/language-folds";
 import { parseCodeLenses, parseInlayHints, parseSemanticTokens } from "../shared/language-annotations";
 import { languageCommand, type LanguageMethod } from "../shared/language-rpc";
 import { reviewBlame } from "../shared/blame-rpc";
@@ -108,6 +109,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const [publishedIds, setPublishedIds] = useState<Set<string>>(new Set());
   const [openReviewSignal, setOpenReviewSignal] = useState(0);
   const [activityTab, setActivityTab] = useState<ActivityTab>("Threads");
+  const [showFolds, setShowFolds] = useState(false);
+  const [syntaxDepth, setSyntaxDepth] = useState(0);
   const [showAnnotations, setShowAnnotations] = useState(false);
   const [symbolLocation, setSymbolLocation] = useState<SourceLocation>();
   const [navigation, setNavigation] = useState<NavigationState>();
@@ -390,6 +393,33 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     retry: false,
     staleTime: Infinity,
   });
+  const sourceLines = sourceQuery.data?.kind === "text" ? sourceQuery.data.text.replace(/\n$/, "").split("\n") : [];
+  const folds = useQuery({
+    queryKey: ["paseo-lens", "folds", host.id, workspaceId, pinnedTarget, historySha, sourceLocation?.path, sourceLocation?.side],
+    queryFn: async () => {
+      const result = await loadLanguage({ workspaceId, target: pinnedTarget!, location: sourceLocation!, method: "foldingRanges", commit: historySha });
+      if (result.status !== "ready") throw new Error(result.message);
+      return parseFoldingRanges(result.value, sourceLines.length);
+    },
+    enabled: showFolds && online && !!sourceLocation && !!pinnedTarget && !!sourceLines.length,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const syntax = useMutation({
+    mutationFn: async (location: SourceLocation) => {
+      const response = await loadLanguage({ workspaceId, target: pinnedTarget!, location, method: "selectionRanges", commit: historySha });
+      if (response.status !== "ready") throw new Error(response.message);
+      return { location, ranges: parseSelectionRanges(response.value, { line: location.line - 1, character: location.column - 1 }, sourceLines) };
+    },
+    onSuccess: () => setSyntaxDepth(0),
+  });
+  const sameSyntaxPosition = syntax.data && JSON.stringify(syntax.data.location) === JSON.stringify(sourceLocation);
+  const chosenSyntax = sameSyntaxPosition ? syntax.data?.ranges[syntaxDepth] : undefined;
+  function expandSyntax(location: SourceLocation) {
+    if (sameSyntaxPosition && syntax.data?.ranges.length) setSyntaxDepth(Math.min(syntaxDepth + 1, syntax.data.ranges.length - 1));
+    else syntax.mutate(location);
+  }
+
   const targetKey = JSON.stringify([pinnedTarget, historySha]);
   const previewSource = useQuery({
     queryKey: ["paseo-lens", "preview", host.id, workspaceId, targetKey, navigation?.origin.side, previewTarget],
@@ -762,6 +792,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       implementation: () => openCodeResults("implementation", "Implementation"),
       typeDefinition: () => openCodeResults("typeDefinition", "Type definition"),
     }),
+    ...(sourceLocation && {
+      expandSyntax: () => expandSyntax(sourceLocation),
+      toggleFolding: () => setShowFolds((visible) => !visible),
+    }),
     shortcuts: () => setShowShortcutHelp(true),
   };
 
@@ -900,10 +934,13 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               </Text>}
         </ScrollView>
       ) : sourceLocation && online ? (
+        <ReviewKeyboardRegion colors={colors} focusRef={activeEditor} handlers={keyHandlers} enabled={!!preferences?.vim && !draftAnchor}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
             {sourceQuery.data?.kind === "text" && !draftAnchor &&
               <ReviewButton colors={colors} label="Add comment" run={() => composeDraft()} />}
+            <ReviewButton colors={colors} label="Code folding" selected={showFolds} run={() => setShowFolds(!showFolds)} />
+            <ReviewButton colors={colors} label="Expand syntax selection" disabled={syntax.isPending} run={() => expandSyntax(sourceLocation)} />
             <ReviewButton colors={colors} label="Language annotations" selected={showAnnotations} run={() => setShowAnnotations(!showAnnotations)} />
             <ReviewButton colors={colors} label="Outline" run={() => openSymbols(sourceLocation)} />
             <ReviewButton colors={colors} label="Back to diff" run={() => setSourceLocation(undefined)} />
@@ -912,7 +949,11 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {` · ${sourceLocation.side === "old" ? "Base" : "Target"} · ${sourceLocation.line}:${sourceLocation.column}`}
             </Text>
           </View>
+          {showFolds && folds.error && <Text style={{ color: colors.statusWarning, padding: 6 }}>{folds.error.message}</Text>}
+          {syntax.error && <Text style={{ color: colors.statusWarning, padding: 6 }}>{syntax.error.message}</Text>}
           {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} annotations={showAnnotations ? annotations.data : undefined}
+                key={JSON.stringify([sourceQuery.data.path, sourceQuery.data.revision])}
+                folds={showFolds ? folds.data : undefined} selection={chosenSyntax}
                 occurrences={occurrenceColumns(sourceQuery.data.path, sourceLocation.side)}
                 onSymbol={(line, column, menu) => selectSymbol({ ...sourceLocation, line, column }, menu)}
                 onSelectLine={(line) => setSourceLocation({ ...sourceLocation, line, column: 1 })} />
@@ -920,6 +961,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {sourceQuery.isFetching ? "Reading source…" : sourceQuery.data?.kind === "unavailable" ? sourceQuery.data.message : "Source is unavailable."}
             </Text>}
         </View>
+        </ReviewKeyboardRegion>
       ) : <ReviewKeyboardRegion colors={colors} focusRef={activeEditor} handlers={keyHandlers} enabled={!!preferences?.vim && !!patch && !draftAnchor}>
         <View ref={diffScrollSurface} style={{ flex: 1, minHeight: 0 }} onLayout={(event) => {
             scrollBox.current.height = event.nativeEvent.layout.height;
