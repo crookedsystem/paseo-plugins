@@ -1,8 +1,8 @@
 # Paseo Lens
 
-Start a read-only review from a Git workspace in Paseo 0.21.1 or later. Open the Command Center and choose **Review workspace changes** to see the workspace and its current Git commit, or **Review GitHub PR** to enter a full pull request URL and see its title. On Android, open the sidebar and tap Search to reach the same commands.
+Start a code review from a Git workspace in Paseo 0.21.1 or later. Choose **Review workspace changes** to compare a captured worktree with HEAD. Choose **Review GitHub PR** to open an isolated comparison by URL or, when the checkout identifies one GitHub repository, by PR number. On Android, open the sidebar and tap Search to reach the same commands.
 
-The host needs Git and a checkout with a commit. For PRs, sign in to GitHub CLI on the host with access to the repository. The host sends the requested PR lookup to GitHub. The plugin does not change branches or files.
+The host needs Git and a checkout with a commit. For PRs, sign in to GitHub CLI on the host with access to the repository. The review keeps the active branch, Git index and working files intact. **Publish to PR** submits selected drafts and the chosen review decision. **Share with GitHub** syncs file checkmarks for the authenticated account. Local drafts and Browser only checkmarks stay on the device.
 
 ## Language server
 
@@ -13,3 +13,12 @@ the absolute executable path in the daemon environment. Optionally set
 is not installed alongside the language server. Review snapshots use private
 temporary roots and never run workspace checkout filters. The app reports
 missing servers, stale revisions, indexing, and unsupported features.
+
+Related tests and Test subject use TypeScript's compiler to resolve symbols in
+explicit `node:test`, Vitest and `@jest/globals` imports. Results depend on
+the supported callback forms and imports present in the pinned files.
+
+Value flow reports direct TypeScript assignments, argument-to-parameter links
+and return-value links that the compiler can resolve in the pinned project.
+These links are distinct from the caller and callee hierarchy. Dynamic
+dispatch, external runtime values and indirect flows may have no result.
