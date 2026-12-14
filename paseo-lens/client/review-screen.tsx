@@ -8,7 +8,13 @@ import { parseTypeHierarchy } from "../shared/type-hierarchy";
 import { parseCallHierarchy } from "../shared/call-hierarchy";
 import { HierarchyInspector } from "./hierarchy-inspector";
 import { navigationTargets, type NavigationTarget } from "../shared/navigation-targets";
+import { parseDocumentSymbols, parseWorkspaceSymbols } from "../shared/review-symbols";
+import { SymbolsInspector } from "./symbols-inspector";
+import { LanguageInfo } from "./language-info";
 import { NavigationPanel } from "./navigation-panel";
+import { parseDiagnostics, stepDiagnostic, type ReviewDiagnostic } from "../shared/language-diagnostics";
+import { parseFoldingRanges, parseSelectionRanges } from "../shared/language-folds";
+import { parseCodeLenses, parseInlayHints, parseSemanticTokens } from "../shared/language-annotations";
 import { languageCommand, type LanguageMethod } from "../shared/language-rpc";
 import { reviewBlame } from "../shared/blame-rpc";
 import { BlameView } from "./blame-view";
@@ -107,6 +113,11 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const [publishedIds, setPublishedIds] = useState<Set<string>>(new Set());
   const [openReviewSignal, setOpenReviewSignal] = useState(0);
   const [activityTab, setActivityTab] = useState<ActivityTab>("Threads");
+  const [problems, setProblems] = useState<{ origin: SourceLocation; target: string; rows: ReviewDiagnostic[] }>();
+  const [problemId, setProblemId] = useState<string>();
+  const [showFolds, setShowFolds] = useState(false);
+  const [syntaxDepth, setSyntaxDepth] = useState(0);
+  const [showAnnotations, setShowAnnotations] = useState(false);
   const [symbolLocation, setSymbolLocation] = useState<SourceLocation>();
   const [navigation, setNavigation] = useState<NavigationState>();
   const [accessFilter, setAccessFilter] = useState<"All" | "Read" | "Write">("All");
@@ -365,6 +376,56 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const languageLocation: SourceLocation | undefined = symbolLocation ?? sourceLocation ?? (selectedFile
     ? { path: selectedFile.path, ...(activeLines[lineKey] ?? { side: "new" as const, line: 1 }), column: 1 }
     : undefined);
+  const annotations = useQuery({
+    queryKey: ["paseo-lens", "annotations", host.id, workspaceId, pinnedTarget, historySha, sourceLocation?.path, sourceLocation?.side],
+    queryFn: async () => {
+      const source = sourceQuery.data;
+      if (!source || source.kind !== "text") return;
+      const lines = source.text.replace(/\n$/, "").split("\n");
+      const range = { start: { line: 0, character: 0 }, end: { line: lines.length - 1, character: lines.at(-1)?.length ?? 0 } };
+      const input = { workspaceId, target: pinnedTarget!, location: sourceLocation!, commit: historySha };
+      const [tokens, hints, lenses] = await Promise.all([
+        loadLanguage({ ...input, method: "semanticTokens" }),
+        loadLanguage({ ...input, method: "inlayHints", range }),
+        loadLanguage({ ...input, method: "codeLenses" }),
+      ]);
+      return {
+        tokens: tokens.status === "ready" ? parseSemanticTokens(tokens.value, tokens.tokenLegend, lines) : [],
+        hints: hints.status === "ready" ? parseInlayHints(hints.value, lines) : [],
+        lenses: lenses.status === "ready" ? parseCodeLenses(lenses.value, lines) : [],
+      };
+    },
+    enabled: showAnnotations && online && !!pinnedTarget && !!sourceLocation && sourceQuery.data?.kind === "text",
+    retry: false,
+    staleTime: Infinity,
+  });
+  const sourceLines = sourceQuery.data?.kind === "text" ? sourceQuery.data.text.replace(/\n$/, "").split("\n") : [];
+  const folds = useQuery({
+    queryKey: ["paseo-lens", "folds", host.id, workspaceId, pinnedTarget, historySha, sourceLocation?.path, sourceLocation?.side],
+    queryFn: async () => {
+      const result = await loadLanguage({ workspaceId, target: pinnedTarget!, location: sourceLocation!, method: "foldingRanges", commit: historySha });
+      if (result.status !== "ready") throw new Error(result.message);
+      return parseFoldingRanges(result.value, sourceLines.length);
+    },
+    enabled: showFolds && online && !!sourceLocation && !!pinnedTarget && !!sourceLines.length,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const syntax = useMutation({
+    mutationFn: async (location: SourceLocation) => {
+      const response = await loadLanguage({ workspaceId, target: pinnedTarget!, location, method: "selectionRanges", commit: historySha });
+      if (response.status !== "ready") throw new Error(response.message);
+      return { location, ranges: parseSelectionRanges(response.value, { line: location.line - 1, character: location.column - 1 }, sourceLines) };
+    },
+    onSuccess: () => setSyntaxDepth(0),
+  });
+  const sameSyntaxPosition = syntax.data && JSON.stringify(syntax.data.location) === JSON.stringify(sourceLocation);
+  const chosenSyntax = sameSyntaxPosition ? syntax.data?.ranges[syntaxDepth] : undefined;
+  function expandSyntax(location: SourceLocation) {
+    if (sameSyntaxPosition && syntax.data?.ranges.length) setSyntaxDepth(Math.min(syntaxDepth + 1, syntax.data.ranges.length - 1));
+    else syntax.mutate(location);
+  }
+
   const targetKey = JSON.stringify([pinnedTarget, historySha]);
   const previewSource = useQuery({
     queryKey: ["paseo-lens", "preview", host.id, workspaceId, targetKey, navigation?.origin.side, previewTarget],
@@ -388,7 +449,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       if (result.status !== "ready") {
         setNavigation({ title, origin, targets: [], error: result.message });
       } else {
-        const targets = navigationTargets(result.value);
+        const analysis = result.value && typeof result.value === "object" && !Array.isArray(result.value) && "results" in result.value
+          ? result.value : undefined;
+        const targets = navigationTargets(analysis?.results ?? result.value);
         if (references && result.features.includes("highlights")) {
           const highlights = await loadLanguage({ workspaceId, target: pinnedTarget, location: origin, commit: historySha, method: "highlights" });
           if (navigationRequest.current !== requestId) return;
@@ -401,7 +464,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             }
           }
         }
-        setNavigation({ title, origin, targets, references });
+        setNavigation({
+          title, origin, targets, references,
+          details: typeof analysis?.limitation === "string" ? <Text style={{ color: colors.foregroundMuted }}>{analysis.limitation}</Text> : undefined,
+        });
       }
     } catch {
       if (navigationRequest.current === requestId) setNavigation({ title, origin, targets: [], error: "The workspace host could not complete language analysis." });
@@ -415,9 +481,12 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setNavigation({
       title: "Symbol actions", origin: location, targets: [],
       details: <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"]] as const)
+        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"], ["relatedTests", "Related tests"], ["testSubject", "Test subject"], ["valueToHere", "Value flow to here"], ["valueFromHere", "Value flow from here"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
+        <ReviewButton colors={colors} label="Problems" run={() => void openProblems(location)} />
+        <ReviewButton colors={colors} label="Symbols" run={() => openSymbols(location)} />
+        <ReviewButton colors={colors} label="Quick Info" run={() => void openQuickInfo(location)} />
         <ReviewButton colors={colors} label="Type and method hierarchy" run={() => openTypeHierarchy(location)} />
         <ReviewButton colors={colors} label="Call hierarchy" run={() => openCallHierarchy(location)} />
       </View>,
@@ -490,6 +559,88 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setOpenReviewSignal((signal) => signal + 1);
   }
 
+  async function openQuickInfo(origin: SourceLocation) {
+    if (!pinnedTarget) return;
+    const request = ++navigationRequest.current;
+    setPreviewTarget(undefined);
+    const title = "Quick Info";
+    setNavigation({ title, origin, targets: [], busy: true });
+    setOpenReviewSignal((signal) => signal + 1);
+    const input = { workspaceId, target: pinnedTarget, location: origin, commit: historySha };
+    const [hover, signature] = await Promise.allSettled([
+      loadLanguage({ ...input, method: "hover" }),
+      loadLanguage({ ...input, method: "signatureHelp" }),
+    ]);
+    if (request !== navigationRequest.current) return;
+    const hoverResult = hover.status === "fulfilled" ? hover.value : undefined;
+    const signatureResult = signature.status === "fulfilled" ? signature.value : undefined;
+    if (hoverResult?.status === "ready" || signatureResult?.status === "ready") {
+      setNavigation({ title, origin, targets: [], details: <LanguageInfo colors={colors}
+        hover={hoverResult?.status === "ready" ? hoverResult.value : undefined}
+        signature={signatureResult?.status === "ready" ? signatureResult.value : undefined} /> });
+    } else setNavigation({ title, origin, targets: [], error: "The provider has no Quick Info for this position." });
+  }
+
+  function openSymbols(origin: SourceLocation) {
+    if (!pinnedTarget) return;
+    const input = { workspaceId, target: pinnedTarget, location: origin, commit: historySha };
+    const key = ["paseo-lens", "symbols", host.id, workspaceId, targetKey, origin];
+    navigationRequest.current++;
+    setPreviewTarget(undefined);
+    setNavigation({ title: "Symbols", origin, targets: [], details:
+      <SymbolsInspector key={JSON.stringify(key)} colors={colors} keyPrefix={key} preview={previewInspectorTarget}
+        outline={async () => {
+          const result = await loadLanguage({ ...input, method: "documentSymbols" });
+          if (result.status !== "ready") throw new Error(result.message);
+          return parseDocumentSymbols(result.value, origin.path);
+        }}
+        search={async (query) => {
+          const result = await loadLanguage({ ...input, method: "workspaceSymbols", query });
+          if (result.status !== "ready") throw new Error(result.message);
+          return parseWorkspaceSymbols(result.value);
+        }} /> });
+    setOpenReviewSignal((signal) => signal + 1);
+  }
+
+  async function openProblems(origin: SourceLocation) {
+    if (!pinnedTarget) return;
+    const request = ++navigationRequest.current;
+    const title = "Problems";
+    setPreviewTarget(undefined);
+    setNavigation({ title, origin, targets: [], busy: true });
+    setOpenReviewSignal((signal) => signal + 1);
+    try {
+      const result = await loadLanguage({ workspaceId, target: pinnedTarget, location: origin, commit: historySha, method: "diagnostics" });
+      if (request !== navigationRequest.current) return;
+      const rows = result.status === "ready" ? parseDiagnostics(origin.path, result.value) : [];
+      setProblems({ origin, target: targetKey, rows });
+      setProblemId(undefined);
+      setNavigation({
+        title, origin, targets: rows.map(diagnosticTarget),
+        error: result.status === "ready" ? undefined : result.message,
+        details: rows.length ? undefined : <ReviewButton colors={colors} label="Refresh Problems" run={() => void openProblems(origin)} />,
+      });
+    } catch {
+      if (request === navigationRequest.current) setNavigation({ title, origin, targets: [], error: "Could not read diagnostics from the host." });
+    }
+  }
+
+  function diagnosticTarget(item: ReviewDiagnostic): NavigationTarget {
+    return {
+      path: item.path, line: item.range.start.line + 1, column: item.range.start.character + 1,
+      label: item.severity, preview: item.message,
+    };
+  }
+
+  function moveProblem(direction: "next" | "previous") {
+    if (!problems || problems.target !== targetKey) return;
+    const item = stepDiagnostic(problems.rows, problemId, direction);
+    if (item) {
+      setProblemId(item.id);
+      openNavigationTarget(diagnosticTarget(item));
+    }
+  }
+
   function selectSymbol(location: SourceLocation, menu: boolean) {
     setSymbolLocation(location);
     if (menu) openSymbolMenu(location);
@@ -516,6 +667,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (!navigation) return;
     setBackStack((previous) => [...previous.slice(-24), jumpState()]);
     setForwardStack([]);
+    setSymbolLocation(undefined);
     setSourceLocation({ path: target.path, side: navigation.origin.side, line: target.line, column: target.column });
     setShowHistory(false);
     setShowBlame(false);
@@ -536,6 +688,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (historySha) setHistoryPath(entry.path);
     else setSelectedPath(entry.path);
     savedScroll.current = entry.scroll;
+    setSymbolLocation(undefined);
     setSourceLocation(entry.source);
   }
 
@@ -686,10 +839,15 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     ...(backStack.at(-1)?.target === targetKey && { navigateBack: () => restoreLocation("back") }),
     ...(forwardStack.at(-1)?.target === targetKey && { navigateForward: () => restoreLocation("forward") }),
     ...(languageLocation && {
+      quickInfo: () => openQuickInfo(languageLocation),
       references: () => openCodeResults("references", "References"),
       definition: () => openCodeResults("definition", "Definition"),
       implementation: () => openCodeResults("implementation", "Implementation"),
       typeDefinition: () => openCodeResults("typeDefinition", "Type definition"),
+    }),
+    ...(sourceLocation && {
+      expandSyntax: () => expandSyntax(sourceLocation),
+      toggleFolding: () => setShowFolds((visible) => !visible),
     }),
     shortcuts: () => setShowShortcutHelp(true),
   };
@@ -761,6 +919,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         error={navigation.error} preview={previewSource.data} selected={previewTarget}
         onClose={closeNavigation} onPreview={setPreviewTarget} onOpen={openNavigationTarget}>
           {navigation.details}
+          {navigation.title === "Problems" && problems?.rows.length ? <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+            <ReviewButton colors={colors} label="Previous problem" run={() => moveProblem("previous")} />
+            <ReviewButton colors={colors} label="Next problem" run={() => moveProblem("next")} />
+          </View> : null}
           {navigation.references && navigation.targets.some((target) => target.access) && (
             <View style={{ flexDirection: "row", gap: 5, flexWrap: "wrap" }}>
               {(["All", "Read", "Write"] as const).map((filter) => (
@@ -829,17 +991,28 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               </Text>}
         </ScrollView>
       ) : sourceLocation && online ? (
+        <ReviewKeyboardRegion colors={colors} focusRef={activeEditor} handlers={keyHandlers} enabled={!!preferences?.vim && !draftAnchor}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
             {sourceQuery.data?.kind === "text" && !draftAnchor &&
               <ReviewButton colors={colors} label="Add comment" run={() => composeDraft()} />}
+            <ReviewButton colors={colors} label="Problems" run={() => void openProblems(sourceLocation)} />
+            <ReviewButton colors={colors} label="Code folding" selected={showFolds} run={() => setShowFolds(!showFolds)} />
+            <ReviewButton colors={colors} label="Expand syntax selection" disabled={syntax.isPending} run={() => expandSyntax(sourceLocation)} />
+            <ReviewButton colors={colors} label="Language annotations" selected={showAnnotations} run={() => setShowAnnotations(!showAnnotations)} />
+            <ReviewButton colors={colors} label="Outline" run={() => openSymbols(sourceLocation)} />
             <ReviewButton colors={colors} label="Back to diff" run={() => setSourceLocation(undefined)} />
             <Text style={{ color: colors.foreground, flexShrink: 1 }}>
               {sourceQuery.data?.kind === "text" ? sourceQuery.data.path : sourceLocation.path}
               {` · ${sourceLocation.side === "old" ? "Base" : "Target"} · ${sourceLocation.line}:${sourceLocation.column}`}
             </Text>
           </View>
-          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors}
+          {showFolds && folds.error && <Text style={{ color: colors.statusWarning, padding: 6 }}>{folds.error.message}</Text>}
+          {syntax.error && <Text style={{ color: colors.statusWarning, padding: 6 }}>{syntax.error.message}</Text>}
+          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} annotations={showAnnotations ? annotations.data : undefined}
+                key={JSON.stringify([sourceQuery.data.path, sourceQuery.data.revision])}
+                folds={showFolds ? folds.data : undefined} selection={chosenSyntax}
+                diagnostics={problems?.target === targetKey && problems.origin.path === sourceLocation.path && problems.origin.side === sourceLocation.side ? problems.rows : undefined}
                 occurrences={occurrenceColumns(sourceQuery.data.path, sourceLocation.side)}
                 onSymbol={(line, column, menu) => selectSymbol({ ...sourceLocation, line, column }, menu)}
                 onSelectLine={(line) => setSourceLocation({ ...sourceLocation, line, column: 1 })} />
@@ -847,6 +1020,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {sourceQuery.isFetching ? "Reading source…" : sourceQuery.data?.kind === "unavailable" ? sourceQuery.data.message : "Source is unavailable."}
             </Text>}
         </View>
+        </ReviewKeyboardRegion>
       ) : <ReviewKeyboardRegion colors={colors} focusRef={activeEditor} handlers={keyHandlers} enabled={!!preferences?.vim && !!patch && !draftAnchor}>
         <View ref={diffScrollSurface} style={{ flex: 1, minHeight: 0 }} onLayout={(event) => {
             scrollBox.current.height = event.nativeEvent.layout.height;

@@ -3,6 +3,8 @@ import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { languageCommand } from "../shared/language-rpc";
+import { findValueFlow } from "./value-flow";
+import { findTestRelationships } from "./test-relationships";
 import { readCommitReview } from "./history";
 import { LanguageServerPool, lspUriToPath } from "./language-server";
 import { LanguageTargetStore, type LanguageRootInput } from "./language-target";
@@ -25,6 +27,18 @@ export class ReviewLanguage {
     const repository = review.kind === "github" ? review.pullRequest.repository : review.directory;
     const query = (source: LanguageRootInput) =>
       this.roots.withTarget(source, async (target): Promise<Response> => {
+        if (request.method === "relatedTests" || request.method === "testSubject") {
+          const analysis = await findTestRelationships(target, position, request.method === "relatedTests" ? "tests" : "subject");
+          if (analysis.status !== "ready") return analysis;
+          const value = z.json().parse({ results: analysis.results, limitation: analysis.limitation });
+          return { status: "ready", features: ["relatedTests", "testSubject"], value };
+        }
+        if (request.method === "valueToHere" || request.method === "valueFromHere") {
+          const flow = await findValueFlow(target, position, request.method === "valueToHere" ? "to" : "from");
+          if (flow.status !== "ready") return flow;
+          const value = z.json().parse({ results: flow.results, limitation: flow.limitation });
+          return { status: "ready", features: ["valueToHere", "valueFromHere"], value };
+        }
         const result = request.method
           ? await this.pool.request(target, {
             method: request.method, position, itemId: request.itemId,
@@ -32,7 +46,8 @@ export class ReviewLanguage {
           })
           : await this.pool.status(target);
         if (result.status !== "ready" || !("value" in result)) return result;
-        const value = await sanitizeValue(target.root, result.value);
+        const annotation = request.method === "semanticTokens" || request.method === "codeLenses";
+        const value = await sanitizeValue(target.root, result.value, 0, annotation);
         const output = request.method === "references" && Array.isArray(value)
           ? await referenceDetails(target.root, value) : value;
         const parsed = z.json().safeParse(output);
@@ -80,23 +95,29 @@ export class ReviewLanguage {
   }
 }
 
-async function sanitizeValue(root: string, value: unknown, depth = 0): Promise<unknown> {
+async function sanitizeValue(root: string, value: unknown, depth = 0, readOnlyAnnotation = false): Promise<unknown> {
   if (depth > 24) return null;
   if (typeof value === "string") return value.replaceAll(root, ".");
   if (Array.isArray(value)) {
-    const items = await Promise.all(value.slice(0, 100000).map((item) => sanitizeValue(root, item, depth + 1)));
+    const items = await Promise.all(value.slice(0, 100000).map((item) => sanitizeValue(root, item, depth + 1, readOnlyAnnotation)));
     return items.filter((item) => item !== undefined);
   }
   if (typeof value !== "object" || !value) return value;
   const entries: [string, unknown][] = [];
   for (const [key, item] of Object.entries(value)) {
-    if (["command", "data", "textEdit", "textEdits", "additionalTextEdits"].includes(key)) continue;
+    if (["textEdit", "textEdits", "additionalTextEdits"].includes(key)) continue;
+    if (key === "command") {
+      const label = z.object({ title: z.string() }).safeParse(item);
+      if (readOnlyAnnotation && label.success) entries.push([key, { title: label.data.title }]);
+      continue;
+    }
+    if (key === "data" && !readOnlyAnnotation) continue;
     if (key === "uri" || key === "targetUri") {
       const scoped = typeof item === "string" ? await lspUriToPath(root, item) : null;
       if (!scoped) return undefined;
       entries.push([key, scoped]);
     } else {
-      const sanitized = await sanitizeValue(root, item, depth + 1);
+      const sanitized = await sanitizeValue(root, item, depth + 1, readOnlyAnnotation);
       if (sanitized !== undefined) entries.push([key, sanitized]);
     }
   }
