@@ -1,6 +1,6 @@
 {
-  "id": "pr-review",
-  "name": "PR Review",
+  "id": "paseo-lens",
+  "name": "Paseo Lens",
   "media": [],
   "requirements": {
     "paseo": ">=0.21.1"

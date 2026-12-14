@@ -1,6 +1,8 @@
-# Review entry points on Paseo 0.21.1
+# Paseo Lens review entry points on Paseo 0.21.1
 
 Tested on December 14, 2026 with the released Linux desktop app, the daemon's bundled web app and the released Android APK. The CLI, daemon and installed `@getpaseo/plugin` SDK were all **0.21.1**. All three clients used the same loopback-only test daemon with a separate Paseo home.
+
+The [original smoke run](https://github.com/crookedsystem/paseo-plugins/pull/43#issuecomment-7693290378) used the pre-release name PR Review. The integration, commands and RPC contract are the same.
 
 ## What the test proves
 

@@ -1,4 +1,4 @@
-# PR Review
+# Paseo Lens
 
 Start a read-only review from a Git workspace in Paseo 0.21.1 or later. Open the Command Center and choose **Review workspace changes** to see the workspace and its current Git commit, or **Review GitHub PR** to enter a full pull request URL and see its title. On Android, open the sidebar and tap Search to reach the same commands.
 

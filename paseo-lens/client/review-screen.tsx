@@ -27,7 +27,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const valid = pullRequestUrl.safeParse(url).success;
   const load = useRpc(openReview);
   const review = useQuery({
-    queryKey: ["pr-review", host.id, workspaceId, target, submitted],
+    queryKey: ["paseo-lens", host.id, workspaceId, target, submitted],
     queryFn: () => load({ workspaceId, pullRequest: submitted }),
     enabled: online && (!github || !!submitted),
     retry: false,
