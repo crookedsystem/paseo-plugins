@@ -48,6 +48,7 @@ test("links a production symbol and multiple verified test callbacks in both dir
     ["suite.ts", "adds negative numbers"],
   ]);
   const imported = await findTestRelationships(target("client.ts"), { line: 1, character: 22 }, "tests");
+  assert.equal(imported.status, "ready");
   assert.deepEqual(imported.results.map(({ label }) => label).sort(), ["adds negative numbers", "adds values"]);
   const subjects = await findTestRelationships(target("runtime.ts"), { line: 2, character: 31 }, "subject");
   assert.equal(subjects.status, "ready");
