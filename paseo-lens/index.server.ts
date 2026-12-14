@@ -1,4 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { disposeGitHubReviews } from "./server/github-review";
 import { readReview } from "./server/read-review";
 import { openReview } from "./shared/review";
 
@@ -8,5 +9,5 @@ export default function contribute(server: PluginServerContext) {
     const workspace = await paseo.workspaces.ref(input.workspaceId).refresh();
     return readReview(input, workspace);
   });
-  return () => {};
+  return disposeGitHubReviews;
 }

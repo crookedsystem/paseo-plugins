@@ -1,8 +1,9 @@
 import { type PluginScreenProps, useHosts, useRpc } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
-import { openReview, pullRequestUrl } from "../shared/review";
+import { Linking, ScrollView, Text, TextInput, View } from "react-native";
+import { githubReviewTarget } from "../shared/github-review";
+import { openReview } from "../shared/review";
 import { ReviewLayout } from "./review-layout";
 
 export function ReviewScreen(props: PluginScreenProps) {
@@ -25,10 +26,12 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
   const [url, setUrl] = useState("");
   const [submitted, setSubmitted] = useState<string>();
-  const valid = pullRequestUrl.safeParse(url).success;
+  const valid = githubReviewTarget.safeParse(url).success;
   const load = useRpc(openReview);
+  const queryKey = ["paseo-lens", host.id, workspaceId, target, submitted];
+  const queryClient = useQueryClient();
   const review = useQuery({
-    queryKey: ["paseo-lens", host.id, workspaceId, target, submitted],
+    queryKey,
     queryFn: () => load({ workspaceId, pullRequest: submitted }),
     enabled: online && (!github || !!submitted),
     retry: false,
@@ -36,10 +39,18 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     refetchOnWindowFocus: false,
     networkMode: "always",
   });
+  const updateRevision = useMutation({
+    mutationFn: (pullRequest: string) => load({ workspaceId, pullRequest, refreshPullRequest: true }),
+    onSuccess(next, requested) {
+      if (next.kind === "github") {
+        queryClient.setQueryData(["paseo-lens", host.id, workspaceId, target, requested], next);
+      }
+    },
+  });
   const result = review.isError
     ? { kind: "unavailable" as const, message: "Cannot reach the review service. Check the host connection and try again." }
     : review.data;
-  const busy = review.isFetching;
+  const busy = review.isFetching || updateRevision.isPending;
   const unavailable = result?.kind === "unavailable";
   const action = github && !submitted ? "Open PR" : "Refresh";
   const disabled = !online || busy || (github && !valid);
@@ -57,7 +68,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     if (!result) return null;
 
     return <Text style={{ color: colors.foregroundMuted }}>
-      {result.kind === "local" ? "Local diffs are not available yet." : "PR files are not available yet."}
+      {result.kind === "local" ? "Local diffs are not available yet." : `${result.pullRequest.files.length} changed files`}
     </Text>;
   }
 
@@ -67,27 +78,43 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     else void review.refetch();
   }
 
-  const loadedPR = online && result?.kind === "github" ? result : undefined;
+  const loadedPR = online && result?.kind === "github" ? result.pullRequest : undefined;
   const loadedLocal = online && result?.kind === "local" ? result : undefined;
-  const prParts = loadedPR && submitted ? new URL(submitted).pathname.split("/") : undefined;
+  const stale = loadedPR?.changedHead || loadedPR?.changedBase;
   const title = loadedPR?.title ?? (github ? "Open GitHub pull request" : "Current changes");
-  const subtitle = prParts
-    ? `${prParts[1]}/${prParts[2]} · GitHub pull request`
+  const subtitle = loadedPR
+    ? [loadedPR.draft ? "Draft" : loadedPR.state.toLowerCase(), loadedPR.repository, `${loadedPR.headSha.slice(0, 8)} → ${loadedPR.baseRef}`, loadedPR.author].filter(Boolean).join(" · ")
     : [loadedLocal?.workspace, loadedLocal && `HEAD · ${loadedLocal.head}`, host.label].filter(Boolean).join(" · ");
 
   function clearPullRequest() {
+    updateRevision.reset();
     setUrl("");
     setSubmitted(undefined);
   }
 
   return (
     <ReviewLayout
-      theme={theme} hostCompact={layout.compact} title={title} subtitle={subtitle} number={prParts?.[4]}
-      primary={{ label: unavailable ? "Retry" : action, run: submit, disabled }}
+      theme={theme} hostCompact={layout.compact} title={title} subtitle={subtitle} number={loadedPR?.number.toString()}
+      primary={{
+        label: stale ? "Open latest revision" : unavailable ? "Retry" : action,
+        run: stale && submitted ? () => updateRevision.mutate(submitted) : submit,
+        disabled,
+      }}
       overflow={github
-        ? [{ label: "Change pull request", run: clearPullRequest }]
+        ? [
+            { label: "Change pull request", run: clearPullRequest },
+            ...(loadedPR ? [
+              { label: "Check for updates", run: submit },
+              { label: "Open on GitHub", run: () => { void Linking.openURL(loadedPR.url); } },
+            ] : []),
+          ]
         : [{ label: "Refresh workspace", run: submit }]}
-      files={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
+      files={loadedPR
+        ? <ScrollView contentContainerStyle={{ gap: 8, padding: 12 }}>
+            {loadedPR.files.map((file) => <Text key={file.path} style={{ color: colors.foreground }}>{file.path}</Text>)}
+            {!loadedPR.files.length && <Text style={{ color: colors.foregroundMuted }}>No changed files.</Text>}
+          </ScrollView>
+        : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
       review={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>No review activity to show.</Text>}
     >
       <ScrollView keyboardShouldPersistTaps="handled">
@@ -95,19 +122,28 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
           {github && !loadedPR && (
             <>
               <TextInput
-                accessibilityLabel="GitHub pull request URL"
+                accessibilityLabel="GitHub pull request URL or number"
                 placeholder="https://github.com/owner/repo/pull/123"
                 placeholderTextColor={colors.foregroundMuted}
-                autoCapitalize="none" autoCorrect={false} keyboardType="url"
+                autoCapitalize="none" autoCorrect={false} keyboardType="default"
                 value={url}
                 onChangeText={(value) => { setUrl(value); setSubmitted(undefined); }}
                 onSubmitEditing={submit}
                 style={{ color: colors.foreground, borderColor: colors.border, borderWidth: 1, borderRadius: 8, padding: 12 }}
               />
-              {!valid && <Text style={{ color: colors.foregroundMuted }}>Enter a full github.com pull request URL.</Text>}
+              {!valid && <Text style={{ color: colors.foregroundMuted }}>Enter a GitHub pull request URL or a number for this repository.</Text>}
             </>
           )}
+          {stale && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>
+            GitHub has a newer comparison. This review stays pinned to {loadedPR?.headSha.slice(0, 8)}.
+          </Text>}
+          {(updateRevision.isError || updateRevision.data?.kind === "unavailable") && (
+            <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>
+              {updateRevision.data?.kind === "unavailable" ? updateRevision.data.message : "Cannot open the latest revision."}
+            </Text>
+          )}
           {renderResult()}
+          {loadedPR && <Text selectable style={{ color: colors.foregroundMuted }}>Review worktree · {loadedPR.worktree}</Text>}
         </View>
       </ScrollView>
     </ReviewLayout>
