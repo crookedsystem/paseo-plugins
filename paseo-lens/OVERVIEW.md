@@ -2,6 +2,8 @@
 
 Start a code review from a Git workspace in Paseo 0.21.1 or later. Choose **Review workspace changes** to compare a captured worktree with HEAD. Choose **Review GitHub PR** to open an isolated comparison by URL or, when the checkout identifies one GitHub repository, by PR number. On Android, open the sidebar and tap Search to reach the same commands.
 
+On desktop, press **Cmd+Option+R** on macOS or **Ctrl+Alt+R** on Linux and Windows to open **Review workspace changes**. Change the binding in **Settings → Shortcuts**.
+
 The host needs Git and a checkout with a commit. For PRs, sign in to GitHub CLI on the host with access to the repository. The review keeps the active branch, Git index and working files intact. **Publish to PR** submits selected drafts and the chosen review decision. **Share with GitHub** syncs file checkmarks for the authenticated account. Local drafts and Browser only checkmarks stay on the device.
 
 ## Language server
