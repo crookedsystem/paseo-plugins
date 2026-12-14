@@ -12,6 +12,7 @@ import { parseDocumentSymbols, parseWorkspaceSymbols } from "../shared/review-sy
 import { SymbolsInspector } from "./symbols-inspector";
 import { LanguageInfo } from "./language-info";
 import { NavigationPanel } from "./navigation-panel";
+import { parseDiagnostics, stepDiagnostic, type ReviewDiagnostic } from "../shared/language-diagnostics";
 import { parseFoldingRanges, parseSelectionRanges } from "../shared/language-folds";
 import { parseCodeLenses, parseInlayHints, parseSemanticTokens } from "../shared/language-annotations";
 import { languageCommand, type LanguageMethod } from "../shared/language-rpc";
@@ -112,6 +113,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const [publishedIds, setPublishedIds] = useState<Set<string>>(new Set());
   const [openReviewSignal, setOpenReviewSignal] = useState(0);
   const [activityTab, setActivityTab] = useState<ActivityTab>("Threads");
+  const [problems, setProblems] = useState<{ origin: SourceLocation; target: string; rows: ReviewDiagnostic[] }>();
+  const [problemId, setProblemId] = useState<string>();
   const [showFolds, setShowFolds] = useState(false);
   const [syntaxDepth, setSyntaxDepth] = useState(0);
   const [showAnnotations, setShowAnnotations] = useState(false);
@@ -446,7 +449,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       if (result.status !== "ready") {
         setNavigation({ title, origin, targets: [], error: result.message });
       } else {
-        const targets = navigationTargets(result.value);
+        const analysis = result.value && typeof result.value === "object" && !Array.isArray(result.value) && "results" in result.value
+          ? result.value : undefined;
+        const targets = navigationTargets(analysis?.results ?? result.value);
         if (references && result.features.includes("highlights")) {
           const highlights = await loadLanguage({ workspaceId, target: pinnedTarget, location: origin, commit: historySha, method: "highlights" });
           if (navigationRequest.current !== requestId) return;
@@ -459,7 +464,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             }
           }
         }
-        setNavigation({ title, origin, targets, references });
+        setNavigation({
+          title, origin, targets, references,
+          details: typeof analysis?.limitation === "string" ? <Text style={{ color: colors.foregroundMuted }}>{analysis.limitation}</Text> : undefined,
+        });
       }
     } catch {
       if (navigationRequest.current === requestId) setNavigation({ title, origin, targets: [], error: "The workspace host could not complete language analysis." });
@@ -473,9 +481,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setNavigation({
       title: "Symbol actions", origin: location, targets: [],
       details: <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"]] as const)
+        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"], ["relatedTests", "Related tests"], ["testSubject", "Test subject"], ["valueToHere", "Value flow to here"], ["valueFromHere", "Value flow from here"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
+        <ReviewButton colors={colors} label="Problems" run={() => void openProblems(location)} />
         <ReviewButton colors={colors} label="Symbols" run={() => openSymbols(location)} />
         <ReviewButton colors={colors} label="Quick Info" run={() => void openQuickInfo(location)} />
         <ReviewButton colors={colors} label="Type and method hierarchy" run={() => openTypeHierarchy(location)} />
@@ -593,6 +602,45 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setOpenReviewSignal((signal) => signal + 1);
   }
 
+  async function openProblems(origin: SourceLocation) {
+    if (!pinnedTarget) return;
+    const request = ++navigationRequest.current;
+    const title = "Problems";
+    setPreviewTarget(undefined);
+    setNavigation({ title, origin, targets: [], busy: true });
+    setOpenReviewSignal((signal) => signal + 1);
+    try {
+      const result = await loadLanguage({ workspaceId, target: pinnedTarget, location: origin, commit: historySha, method: "diagnostics" });
+      if (request !== navigationRequest.current) return;
+      const rows = result.status === "ready" ? parseDiagnostics(origin.path, result.value) : [];
+      setProblems({ origin, target: targetKey, rows });
+      setProblemId(undefined);
+      setNavigation({
+        title, origin, targets: rows.map(diagnosticTarget),
+        error: result.status === "ready" ? undefined : result.message,
+        details: rows.length ? undefined : <ReviewButton colors={colors} label="Refresh Problems" run={() => void openProblems(origin)} />,
+      });
+    } catch {
+      if (request === navigationRequest.current) setNavigation({ title, origin, targets: [], error: "Could not read diagnostics from the host." });
+    }
+  }
+
+  function diagnosticTarget(item: ReviewDiagnostic): NavigationTarget {
+    return {
+      path: item.path, line: item.range.start.line + 1, column: item.range.start.character + 1,
+      label: item.severity, preview: item.message,
+    };
+  }
+
+  function moveProblem(direction: "next" | "previous") {
+    if (!problems || problems.target !== targetKey) return;
+    const item = stepDiagnostic(problems.rows, problemId, direction);
+    if (item) {
+      setProblemId(item.id);
+      openNavigationTarget(diagnosticTarget(item));
+    }
+  }
+
   function selectSymbol(location: SourceLocation, menu: boolean) {
     setSymbolLocation(location);
     if (menu) openSymbolMenu(location);
@@ -619,6 +667,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (!navigation) return;
     setBackStack((previous) => [...previous.slice(-24), jumpState()]);
     setForwardStack([]);
+    setSymbolLocation(undefined);
     setSourceLocation({ path: target.path, side: navigation.origin.side, line: target.line, column: target.column });
     setShowHistory(false);
     setShowBlame(false);
@@ -639,6 +688,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (historySha) setHistoryPath(entry.path);
     else setSelectedPath(entry.path);
     savedScroll.current = entry.scroll;
+    setSymbolLocation(undefined);
     setSourceLocation(entry.source);
   }
 
@@ -869,6 +919,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         error={navigation.error} preview={previewSource.data} selected={previewTarget}
         onClose={closeNavigation} onPreview={setPreviewTarget} onOpen={openNavigationTarget}>
           {navigation.details}
+          {navigation.title === "Problems" && problems?.rows.length ? <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+            <ReviewButton colors={colors} label="Previous problem" run={() => moveProblem("previous")} />
+            <ReviewButton colors={colors} label="Next problem" run={() => moveProblem("next")} />
+          </View> : null}
           {navigation.references && navigation.targets.some((target) => target.access) && (
             <View style={{ flexDirection: "row", gap: 5, flexWrap: "wrap" }}>
               {(["All", "Read", "Write"] as const).map((filter) => (
@@ -942,6 +996,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
             {sourceQuery.data?.kind === "text" && !draftAnchor &&
               <ReviewButton colors={colors} label="Add comment" run={() => composeDraft()} />}
+            <ReviewButton colors={colors} label="Problems" run={() => void openProblems(sourceLocation)} />
             <ReviewButton colors={colors} label="Code folding" selected={showFolds} run={() => setShowFolds(!showFolds)} />
             <ReviewButton colors={colors} label="Expand syntax selection" disabled={syntax.isPending} run={() => expandSyntax(sourceLocation)} />
             <ReviewButton colors={colors} label="Language annotations" selected={showAnnotations} run={() => setShowAnnotations(!showAnnotations)} />
@@ -957,6 +1012,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} annotations={showAnnotations ? annotations.data : undefined}
                 key={JSON.stringify([sourceQuery.data.path, sourceQuery.data.revision])}
                 folds={showFolds ? folds.data : undefined} selection={chosenSyntax}
+                diagnostics={problems?.target === targetKey && problems.origin.path === sourceLocation.path && problems.origin.side === sourceLocation.side ? problems.rows : undefined}
                 occurrences={occurrenceColumns(sourceQuery.data.path, sourceLocation.side)}
                 onSymbol={(line, column, menu) => selectSymbol({ ...sourceLocation, line, column }, menu)}
                 onSelectLine={(line) => setSourceLocation({ ...sourceLocation, line, column: 1 })} />

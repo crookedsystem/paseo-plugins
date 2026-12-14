@@ -2,6 +2,7 @@ import type { CodeLensLine, InlayHint, SemanticToken } from "../shared/language-
 import {
   hiddenFoldingRanges, isFoldedLine, revealFoldedLine, type FoldingRegion,
 } from "../shared/language-folds";
+import { diagnosticsAtLine, type ReviewDiagnostic } from "../shared/language-diagnostics";
 import type { LanguageRange } from "../shared/language-position";
 import { ReviewButton } from "./review-layout";
 import { SymbolText } from "./symbol-text";
@@ -11,12 +12,13 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 
 type Colors = PluginScreenProps["theme"]["colors"];
 
-export function SourceView({ text, line, column, colors, onSelectLine, onSymbol, occurrences, annotations, folds, selection }: {
+export function SourceView({ text, line, column, colors, onSelectLine, onSymbol, occurrences, annotations, folds, selection, diagnostics }: {
   text: string;
   line: number;
   column: number;
   colors: Colors;
   onSelectLine?(line: number): void;
+  diagnostics?: ReviewDiagnostic[];
   folds?: FoldingRegion[];
   selection?: LanguageRange;
   annotations?: { tokens: SemanticToken[]; hints: InlayHint[]; lenses: CodeLensLine[] };
@@ -48,6 +50,7 @@ export function SourceView({ text, line, column, colors, onSelectLine, onSymbol,
         const active = number === line;
         const tokens = annotations?.tokens.filter((token) => token.line === index);
         const labels = [...(annotations?.lenses ?? []), ...(annotations?.hints ?? [])].filter((entry) => entry.line === index);
+        const problems = diagnosticsAtLine(diagnostics ?? [], index);
         const source = value.replace(/\r$/, "");
         return (
           <View
@@ -61,6 +64,11 @@ export function SourceView({ text, line, column, colors, onSelectLine, onSymbol,
             {fold && <ReviewButton colors={colors} label={visible.has(fold.id) ? "Expand code fold" : "Collapse code fold"}
               icon={visible.has(fold.id) ? "ChevronRight" : "ChevronDown"} iconOnly run={() => toggleFold(fold.id)} />}
             <View style={{ flex: 1, minWidth: 0 }}>
+            {problems.map((problem) => <Text key={problem.id}
+              accessibilityLabel={`${problem.severity}: ${problem.message}`}
+              style={{ color: problem.severity === "error" ? colors.statusDanger : colors.statusWarning, fontSize: 11 }}>
+              {problem.severity} · {problem.message}
+            </Text>)}
             {labels.length > 0 && <Text style={{ color: colors.foregroundMuted, fontSize: 10 }}>{labels.map((entry) => entry.label).join(" · ")}</Text>}
             <Text selectable style={{ flex: 1, minWidth: 0, flexShrink: 1, color: colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
               {onSymbol
