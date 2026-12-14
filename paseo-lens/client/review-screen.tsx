@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
+import { reviewCommit } from "../shared/history-rpc";
+import { HistoryPanel } from "./history-panel";
 import { reviewSource, type reviewTarget } from "../shared/source-rpc";
 import type { SourceLocation } from "../shared/source-text";
 import type { z } from "zod";
@@ -32,6 +34,9 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const github = target === "github";
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
   const [diffMode, setDiffMode] = useState<DiffMode>("Unified");
+  const [showHistory, setShowHistory] = useState(false);
+  const [historySha, setHistorySha] = useState<string>();
+  const [historyPath, setHistoryPath] = useState<string>();
   const [sourceLocation, setSourceLocation] = useState<SourceLocation>();
   const [activeLines, setActiveLines] = useState<Record<string, LinePosition>>({});
   const [selectedPath, setSelectedPath] = useState<string>();
@@ -121,8 +126,21 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     ? [loadedPR.draft ? "Draft" : loadedPR.state.toLowerCase(), loadedPR.repository, `${loadedPR.headSha.slice(0, 8)} → ${loadedPR.baseRef}`, loadedPR.author].filter(Boolean).join(" · ")
     : [loadedLocal?.workspace, loadedLocal && `HEAD ${loadedLocal.snapshot.head.slice(0, 8)} → Worktree snapshot`, host.label].filter(Boolean).join(" · ");
 
-  const changedFiles = loadedPR?.files ?? loadedLocal?.snapshot.files;
-  const selectedFile = changedFiles?.find((file) => file.path === selectedPath || file.previousPath === selectedPath)
+  const pinnedTarget: z.infer<typeof reviewTarget> | undefined =
+    loadedPR && submitted ? { kind: "github", pullRequest: submitted, head: loadedPR.headSha, base: loadedPR.comparisonBaseSha }
+      : loadedLocal ? { kind: "local", snapshot: loadedLocal.snapshot.fingerprint } : undefined;
+  const loadCommit = useRpc(reviewCommit);
+  const commitQuery = useQuery({
+    queryKey: ["paseo-lens", "commit", host.id, workspaceId, pinnedTarget, historySha],
+    queryFn: () => loadCommit({ workspaceId, target: pinnedTarget!, sha: historySha! }),
+    enabled: !!historySha && !!pinnedTarget && online,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const commit = historySha && commitQuery.data?.kind === "commit" ? commitQuery.data : undefined;
+  const changedFiles = historySha ? commit?.files : loadedPR?.files ?? loadedLocal?.snapshot.files;
+  const activePath = historySha ? historyPath : selectedPath;
+  const selectedFile = changedFiles?.find((file) => file.path === activePath || (!!file.previousPath && file.previousPath === activePath))
     ?? changedFiles?.[0];
 
   const loadPatch = useRpc(filePatch);
@@ -131,36 +149,43 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     queryFn: () => loadPatch({
       workspaceId, pullRequest: submitted!, head: loadedPR!.headSha, base: loadedPR!.comparisonBaseSha, path: selectedFile!.path,
     }),
-    enabled: online && !!loadedPR && !!selectedFile && !selectedFile.binary,
+    enabled: online && !historySha && !!loadedPR && !!selectedFile && !selectedFile.binary,
     staleTime: Infinity,
     retry: false,
   });
-  const localPatch = loadedLocal?.snapshot.files.find((file) => file.path === selectedFile?.path)?.patch;
+  const localPatch = (commit?.files ?? loadedLocal?.snapshot.files)?.find((file) => file.path === selectedFile?.path)?.patch;
   const patch = localPatch ?? (patchQuery.data?.kind === "patch" ? patchQuery.data.text : undefined);
   const patchError = patchQuery.data?.kind === "unavailable" ? patchQuery.data.message
     : patchQuery.isError ? "The workspace host could not read the diff." : undefined;
-  const pinnedTarget: z.infer<typeof reviewTarget> | undefined =
-    loadedPR && submitted ? { kind: "github", pullRequest: submitted, head: loadedPR.headSha, base: loadedPR.comparisonBaseSha }
-      : loadedLocal ? { kind: "local", snapshot: loadedLocal.snapshot.fingerprint } : undefined;
   const loadSource = useRpc(reviewSource);
   const sourceQuery = useQuery({
-    queryKey: ["paseo-lens", "source", host.id, workspaceId, pinnedTarget, sourceLocation],
-    queryFn: () => loadSource({ workspaceId, target: pinnedTarget!, location: sourceLocation! }),
+    queryKey: ["paseo-lens", "source", host.id, workspaceId, pinnedTarget, historySha, sourceLocation],
+    queryFn: () => loadSource({ workspaceId, target: pinnedTarget!, location: sourceLocation!, commit: historySha }),
     enabled: !!pinnedTarget && !!sourceLocation && online,
     staleTime: Infinity,
     retry: false,
   });
-  const lineKey = JSON.stringify([loadedPR?.headSha ?? loadedLocal?.snapshot.head, selectedFile?.path]);
+  const lineKey = JSON.stringify([historySha ?? loadedPR?.headSha ?? loadedLocal?.snapshot.head, selectedFile?.path]);
 
   function selectFile(path: string) {
     setSourceLocation(undefined);
-    setSelectedPath(path);
+    if (historySha) setHistoryPath(path);
+    else setSelectedPath(path);
     setChangedPaths((current) => new Set([...current].filter((changed) => changed !== path)));
     setOpenCodeSignal((signal) => signal + 1);
   }
 
+  function selectCommit(sha: string | undefined) {
+    setHistorySha(sha);
+    setSourceLocation(undefined);
+    if (sha) setHistoryPath(selectedFile?.path);
+    setShowHistory(false);
+  }
+
   function clearPullRequest() {
     updateRevision.reset();
+    setHistorySha(undefined);
+    setShowHistory(false);
     setUrl("");
     setSubmitted(undefined);
     setSelectedPath(undefined);
@@ -190,7 +215,17 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
       review={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>No review activity to show.</Text>}
     >
-      {sourceLocation && online ? (
+      {pinnedTarget && <View style={{ flexDirection: "row", gap: 6, padding: 6, flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
+        <ReviewButton colors={colors} label="History" selected={showHistory} run={() => setShowHistory(!showHistory)} />
+        {historySha && <ReviewButton colors={colors} label="Current" run={() => selectCommit(undefined)} />}
+        {commit && <Text style={{ color: colors.foregroundMuted, alignSelf: "center" }}>
+          {commit.commit.parent?.slice(0, 8) ?? "Empty tree"} → {commit.commit.sha.slice(0, 8)}
+        </Text>}
+      </View>}
+      {showHistory && pinnedTarget ? (
+        <HistoryPanel workspaceId={workspaceId} hostId={host.id} target={pinnedTarget} path={selectedFile?.path}
+          commit={historySha} colors={colors} select={selectCommit} />
+      ) : sourceLocation && online ? (
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
             <ReviewButton colors={colors} label="Back to diff" run={() => setSourceLocation(undefined)} />
@@ -233,6 +268,16 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
             <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>
               Could not refresh the worktree. The previous snapshot is still open.
             </Text>
+          )}
+          {historySha && !commit && <Text style={{ color: colors.foregroundMuted }}>
+            {commitQuery.isFetching ? "Reading commit…" : "This commit is unavailable."}
+          </Text>}
+          {commit && (
+            <View style={{ gap: 4 }}>
+              <Text accessibilityRole="header" style={{ color: colors.foreground }}>{commit.commit.subject}</Text>
+              <Text style={{ color: colors.foregroundMuted }}>{commit.commit.author} · {commit.commit.date.slice(0, 10)} · {commit.commit.sha}</Text>
+              {commit.commit.message !== commit.commit.subject && <Text selectable style={{ color: colors.foreground }}>{commit.commit.message}</Text>}
+            </View>
           )}
           {selectedFile && (
             <View style={{ gap: 6 }}>

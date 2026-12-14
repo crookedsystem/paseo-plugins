@@ -1,7 +1,10 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { disposeGitHubReviews } from "./server/github-review";
 import { readGitHubPatch } from "./server/read-patch";
-import { disposeLocalSources, readGitHubSource, readLocalSource } from "./server/source-text";
+import { disposeLocalSources, readGitHubSource, readLocalSource, readRevisionSource } from "./server/source-text";
+import { readCommitReview, readReviewHistory } from "./server/history";
+import { withPinnedReview } from "./server/pinned-review";
+import { reviewCommit, reviewHistory } from "./shared/history-rpc";
 import { reviewSource } from "./shared/source-rpc";
 import { filePatch } from "./shared/file-patch";
 import { readReview } from "./server/read-review";
@@ -25,18 +28,45 @@ export default function contribute(server: PluginServerContext) {
       return { kind: "unavailable", message: "Could not read the diff for this file." } as const;
     }
   });
-  server.handle(reviewSource, async ({ workspaceId, target, location }, { paseo }) => {
+  server.handle(reviewSource, async ({ workspaceId, target, location, commit }, { paseo }) => {
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
-    if (workspace?.id !== workspaceId || !workspace.workspaceDirectory || workspace.archivingAt || workspace.projectKind !== "git") {
-      return { kind: "unavailable", message: "The Git workspace is unavailable." } as const;
+    try {
+      const source = await withPinnedReview(workspaceId, workspace, target, async (review) => {
+        if (commit) {
+          const history = await readCommitReview(review.directory, review.revision, commit);
+          const revision = location.side === "old" ? history.commit.parent : history.commit.sha;
+          const previous = history.files.find((file) => file.path === location.path)?.previousPath;
+          const path = location.side === "old" && previous ? previous : location.path;
+          if (!revision) return { kind: "unavailable", message: "This commit has no parent." } as const;
+          return readRevisionSource(review.directory, revision, { ...location, path });
+        }
+        if (review.kind === "local") return readLocalSource(workspaceId, review.snapshot, location);
+        const previous = review.pullRequest.files.find((file) => file.path === location.path)?.previousPath;
+        return readGitHubSource(review.pullRequest, { ...location, path: location.side === "old" && previous ? previous : location.path });
+      });
+      if (source) return source;
+    } catch {
+      return { kind: "unavailable", message: "Source could not be read at the pinned revision." } as const;
     }
-    if (target.kind === "local") return readLocalSource(workspaceId, target.snapshot, location);
-    const result = await readReview({ workspaceId, pullRequest: target.pullRequest }, workspace);
-    if (result.kind !== "github" || result.pullRequest.headSha !== target.head || result.pullRequest.comparisonBaseSha !== target.base) {
-      return { kind: "unavailable", message: "The pinned pull request revision is unavailable." } as const;
-    }
-    const previous = result.pullRequest.files.find((file) => file.path === location.path)?.previousPath;
-    return readGitHubSource(result.pullRequest, { ...location, path: location.side === "old" && previous ? previous : location.path });
+    return { kind: "unavailable", message: "The pinned review revision is unavailable." } as const;
+  });
+  server.handle(reviewHistory, async ({ workspaceId, target, path, offset }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    try {
+      const page = await withPinnedReview(workspaceId, workspace, target, (review) =>
+        readReviewHistory(review.directory, review.revision, { path, offset }));
+      if (page) return { kind: "history", ...page } as const;
+    } catch { /* Return a message without exposing the host's Git errors. */ }
+    return { kind: "unavailable", message: "History is unavailable for this review." } as const;
+  });
+  server.handle(reviewCommit, async ({ workspaceId, target, sha }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    try {
+      const result = await withPinnedReview(workspaceId, workspace, target, (review) =>
+        readCommitReview(review.directory, review.revision, sha));
+      if (result) return { kind: "commit", ...result } as const;
+    } catch { /* Return a message without exposing the host's Git errors. */ }
+    return { kind: "unavailable", message: "This commit is unavailable in the pinned history." } as const;
   });
   return async () => {
     await Promise.all([disposeGitHubReviews(), disposeLocalSources()]);

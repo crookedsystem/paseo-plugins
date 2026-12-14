@@ -27,3 +27,11 @@ export function reviewGit(cwd: string, env = reviewGitEnvironment()) {
 }
 
 export type ReviewGit = ReturnType<typeof reviewGit>;
+
+export function isGitObjectId(value: string): boolean {
+  return /^(?:[a-f\d]{40}|[a-f\d]{64})$/.test(value);
+}
+
+export function isRepositoryPath(path: string): boolean {
+  return !path.includes("\0") && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}

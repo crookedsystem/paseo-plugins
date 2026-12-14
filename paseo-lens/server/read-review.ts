@@ -5,7 +5,7 @@ import { GitHubReviewError, readGitHubReview } from "./github-review";
 
 import { captureLocalSource } from "./source-text";
 
-interface Workspace {
+export interface Workspace {
   id: string;
   name: string;
   title?: string | null;

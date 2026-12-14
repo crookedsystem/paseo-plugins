@@ -1,10 +1,9 @@
 import type { SourceLocation, SourceText } from "../shared/source-text";
 import { captureLocalReview, type LocalReviewCapture } from "./local-review";
-import { reviewGit, type ReviewGit } from "./review-git";
+import { isGitObjectId, isRepositoryPath, reviewGit, type ReviewGit } from "./review-git";
 
 const MAX_LOCAL_CAPTURES = 8;
 const MAX_SOURCE_BYTES = 1024 * 1024;
-const OBJECT_ID = /^(?:[a-f\d]{40}|[a-f\d]{64})$/;
 const SNAPSHOT_MISSING = "This worktree snapshot is no longer available. Refresh the review to open source.";
 const SOURCE_MISSING = "Source is unavailable at the selected revision.";
 
@@ -87,7 +86,7 @@ export async function readRevisionSource(
   workspaceDirectory: string, revision: string, location: SourceLocation,
 ): Promise<SourceText> {
   const path = location.path;
-  if (!OBJECT_ID.test(revision) || !isRepositoryPath(path)) return unavailable(SOURCE_MISSING);
+  if (!isGitObjectId(revision) || !isRepositoryPath(path)) return unavailable(SOURCE_MISSING);
   return readSource(reviewGit(workspaceDirectory), `${revision}:${path}`, revision, location);
 }
 
@@ -98,10 +97,6 @@ function snapshotKey(workspaceId: string, fingerprint: string): string {
 async function evict(entry: LocalCaptureEntry): Promise<void> {
   entry.evicted = true;
   if (entry.readers === 0) await entry.capture.dispose();
-}
-
-function isRepositoryPath(path: string): boolean {
-  return !path.includes("\0") && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 async function readSource(
