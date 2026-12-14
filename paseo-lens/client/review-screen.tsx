@@ -29,6 +29,7 @@ import { reviewSource, type reviewTarget } from "../shared/source-rpc";
 import type { SourceLocation } from "../shared/source-text";
 import type { z } from "zod";
 import { SourceView } from "./source-view";
+import { CodeFontSample } from "./code-typography";
 import { parseReviewRange, reviewRangeScrollDelta, type ReviewLinePosition } from "../shared/review-range";
 import { useReviewRange } from "./use-review-range";
 import { readViewed, writeViewed } from "../shared/viewed-rpc";
@@ -81,6 +82,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const preferences = settings.status === "ready" ? settings.values : undefined;
   const theme = reviewTheme(hostTheme, preferences?.appearance);
   const { colors } = theme;
+  const [codeFontFamily, setCodeFontFamily] = useState("monospace");
+  const codeTypography = { fontFamily: codeFontFamily, fontSize: theme.fontSize?.code ?? 12 };
   const { workspaceId, target } = params;
   const github = target === "github";
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
@@ -885,7 +888,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     }));
   const publishAvailable = !!loadedPR && !historySha && !stale && loadedPR.state === "OPEN";
 
-  return (
+  return <>
+    <CodeFontSample onFontFamily={setCodeFontFamily} />
     <ReviewLayout
       theme={theme} hostCompact={layout.compact} title={title} subtitle={subtitle} number={loadedPR?.number.toString()}
       primary={publishAvailable
@@ -1009,7 +1013,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           </View>
           {showFolds && folds.error && <Text style={{ color: colors.statusWarning, padding: 6 }}>{folds.error.message}</Text>}
           {syntax.error && <Text style={{ color: colors.statusWarning, padding: 6 }}>{syntax.error.message}</Text>}
-          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} annotations={showAnnotations ? annotations.data : undefined}
+          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} codeTypography={codeTypography} annotations={showAnnotations ? annotations.data : undefined}
                 key={JSON.stringify([sourceQuery.data.path, sourceQuery.data.revision])}
                 folds={showFolds ? folds.data : undefined} selection={chosenSyntax}
                 diagnostics={problems?.target === targetKey && problems.origin.path === sourceLocation.path && problems.origin.side === sourceLocation.side ? problems.rows : undefined}
@@ -1108,7 +1112,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {patchQuery.isFetching && <Text style={{ color: colors.foregroundMuted }}>Reading diff…</Text>}
               {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
               {patch !== undefined && (
-                <DiffView key={lineKey} range={range} colors={colors}
+                <DiffView key={lineKey} range={range} colors={colors} codeTypography={codeTypography}
                   occurrences={occurrenceColumns(selectedFile.path)}
                   onSymbol={(position, column, menu) => selectSymbol({ path: selectedFile.path, ...position, column }, menu)} patch={patch} mode={diffMode} active={activeLines[lineKey]}
                   onActivate={(position) => {
@@ -1124,5 +1128,5 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         </View>
       </ScrollView></View></ReviewKeyboardRegion>}
     </ReviewLayout>
-  );
+  </>;
 }
