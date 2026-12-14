@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
+import { parseTypeHierarchy } from "../shared/type-hierarchy";
 import { parseCallHierarchy } from "../shared/call-hierarchy";
 import { HierarchyInspector } from "./hierarchy-inspector";
 import { navigationTargets, type NavigationTarget } from "../shared/navigation-targets";
@@ -414,6 +415,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
+        <ReviewButton colors={colors} label="Type and method hierarchy" run={() => openTypeHierarchy(location)} />
         <ReviewButton colors={colors} label="Call hierarchy" run={() => openCallHierarchy(location)} />
       </View>,
     });
@@ -450,6 +452,37 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           return parseCallHierarchy(result.value, incoming ? "incoming" : "outgoing", row.path, ancestors);
         }}
         preview={previewInspectorTarget} />,
+    });
+    setOpenReviewSignal((signal) => signal + 1);
+  }
+
+  function openTypeHierarchy(origin: SourceLocation) {
+    if (!pinnedTarget) return;
+    const target = pinnedTarget;
+    const key = ["paseo-lens", "type-hierarchy", host.id, workspaceId, targetKey, origin];
+    navigationRequest.current++;
+    setPreviewTarget(undefined);
+    setNavigation({
+      title: "Type and method hierarchy", origin, targets: [],
+      details: <>
+        <HierarchyInspector key={JSON.stringify(key)} colors={colors} queryKey={key}
+          relations={[{ id: "supertypes", label: "Supertypes" }, { id: "subtypes", label: "Subtypes" }]}
+          root={async () => {
+            const result = await loadLanguage({ workspaceId, target, location: origin, commit: historySha, method: "prepareTypeHierarchy" });
+            if (result.status !== "ready") throw new Error(result.message);
+            return parseTypeHierarchy(result.value, "root");
+          }}
+          load={async (row, relation, ancestors) => {
+            const method = relation === "supertypes" ? "supertypes" : "subtypes";
+            const result = await loadLanguage({ workspaceId, target, location: origin, commit: historySha, method, itemId: row.id });
+            if (result.status !== "ready") throw new Error(result.message);
+            return parseTypeHierarchy(result.value, method, ancestors);
+          }}
+          preview={previewInspectorTarget} />
+        <Text style={{ color: colors.foregroundMuted }}>
+          Method overrides and implemented interfaces appear only when the provider reports those relationships.
+        </Text>
+      </>,
     });
     setOpenReviewSignal((signal) => signal + 1);
   }
