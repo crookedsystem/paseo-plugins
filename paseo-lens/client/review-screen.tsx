@@ -12,6 +12,7 @@ import { parseDocumentSymbols, parseWorkspaceSymbols } from "../shared/review-sy
 import { SymbolsInspector } from "./symbols-inspector";
 import { LanguageInfo } from "./language-info";
 import { NavigationPanel } from "./navigation-panel";
+import { parseCodeLenses, parseInlayHints, parseSemanticTokens } from "../shared/language-annotations";
 import { languageCommand, type LanguageMethod } from "../shared/language-rpc";
 import { reviewBlame } from "../shared/blame-rpc";
 import { BlameView } from "./blame-view";
@@ -107,6 +108,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const [publishedIds, setPublishedIds] = useState<Set<string>>(new Set());
   const [openReviewSignal, setOpenReviewSignal] = useState(0);
   const [activityTab, setActivityTab] = useState<ActivityTab>("Threads");
+  const [showAnnotations, setShowAnnotations] = useState(false);
   const [symbolLocation, setSymbolLocation] = useState<SourceLocation>();
   const [navigation, setNavigation] = useState<NavigationState>();
   const [accessFilter, setAccessFilter] = useState<"All" | "Read" | "Write">("All");
@@ -365,6 +367,29 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const languageLocation: SourceLocation | undefined = symbolLocation ?? sourceLocation ?? (selectedFile
     ? { path: selectedFile.path, ...(activeLines[lineKey] ?? { side: "new" as const, line: 1 }), column: 1 }
     : undefined);
+  const annotations = useQuery({
+    queryKey: ["paseo-lens", "annotations", host.id, workspaceId, pinnedTarget, historySha, sourceLocation?.path, sourceLocation?.side],
+    queryFn: async () => {
+      const source = sourceQuery.data;
+      if (!source || source.kind !== "text") return;
+      const lines = source.text.replace(/\n$/, "").split("\n");
+      const range = { start: { line: 0, character: 0 }, end: { line: lines.length - 1, character: lines.at(-1)?.length ?? 0 } };
+      const input = { workspaceId, target: pinnedTarget!, location: sourceLocation!, commit: historySha };
+      const [tokens, hints, lenses] = await Promise.all([
+        loadLanguage({ ...input, method: "semanticTokens" }),
+        loadLanguage({ ...input, method: "inlayHints", range }),
+        loadLanguage({ ...input, method: "codeLenses" }),
+      ]);
+      return {
+        tokens: tokens.status === "ready" ? parseSemanticTokens(tokens.value, tokens.tokenLegend, lines) : [],
+        hints: hints.status === "ready" ? parseInlayHints(hints.value, lines) : [],
+        lenses: lenses.status === "ready" ? parseCodeLenses(lenses.value, lines) : [],
+      };
+    },
+    enabled: showAnnotations && online && !!pinnedTarget && !!sourceLocation && sourceQuery.data?.kind === "text",
+    retry: false,
+    staleTime: Infinity,
+  });
   const targetKey = JSON.stringify([pinnedTarget, historySha]);
   const previewSource = useQuery({
     queryKey: ["paseo-lens", "preview", host.id, workspaceId, targetKey, navigation?.origin.side, previewTarget],
@@ -879,6 +904,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
             {sourceQuery.data?.kind === "text" && !draftAnchor &&
               <ReviewButton colors={colors} label="Add comment" run={() => composeDraft()} />}
+            <ReviewButton colors={colors} label="Language annotations" selected={showAnnotations} run={() => setShowAnnotations(!showAnnotations)} />
             <ReviewButton colors={colors} label="Outline" run={() => openSymbols(sourceLocation)} />
             <ReviewButton colors={colors} label="Back to diff" run={() => setSourceLocation(undefined)} />
             <Text style={{ color: colors.foreground, flexShrink: 1 }}>
@@ -886,7 +912,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {` · ${sourceLocation.side === "old" ? "Base" : "Target"} · ${sourceLocation.line}:${sourceLocation.column}`}
             </Text>
           </View>
-          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors}
+          {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors} annotations={showAnnotations ? annotations.data : undefined}
                 occurrences={occurrenceColumns(sourceQuery.data.path, sourceLocation.side)}
                 onSymbol={(line, column, menu) => selectSymbol({ ...sourceLocation, line, column }, menu)}
                 onSelectLine={(line) => setSourceLocation({ ...sourceLocation, line, column: 1 })} />

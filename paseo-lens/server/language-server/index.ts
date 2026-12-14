@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { delimiter, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  annotationClientCapabilities, annotationPreferences, annotationSettings, readOnlyCodeLenses, readOnlyInlayHints,
+} from "./annotations";
 import { isObject, LanguageServerConnection } from "./stdio";
 import {
   configuredProvider, isDocumentPosition, isWithinRoot, lspUriToPath, resolveTarget, targetLanguage,
@@ -80,6 +83,7 @@ interface Session {
   root: string;
   documents: Map<string, LanguageDocument>;
   hierarchy: Map<string, { kind: HierarchyKind; item: Record<string, unknown> }>;
+  resolveCodeLenses: boolean;
 }
 
 const messages = {
@@ -201,7 +205,7 @@ export class LanguageServerPool {
     );
     const session: Session = {
       connection, ready: Promise.resolve(), status: unavailable("indexing"), active: 0,
-      root, documents, hierarchy: new Map(),
+      root, documents, hierarchy: new Map(), resolveCodeLenses: false,
     };
     session.ready = connection.request("initialize", {
       processId: process.pid,
@@ -210,6 +214,7 @@ export class LanguageServerPool {
       capabilities: {
         general: { positionEncodings: ["utf-16"] },
         textDocument: {
+          ...annotationClientCapabilities,
           definition: { linkSupport: true },
           callHierarchy: { dynamicRegistration: false },
           documentSymbol: { hierarchicalDocumentSymbolSupport: true },
@@ -220,6 +225,7 @@ export class LanguageServerPool {
       initializationOptions: {
         disableAutomaticTypingAcquisition: true,
         maxTsServerMemory: 1024,
+        preferences: annotationPreferences,
         tsserver: { path: provider.tsserver, useSyntaxServer: "never" },
       },
     }).then((result) => {
@@ -231,7 +237,10 @@ export class LanguageServerPool {
         return;
       }
       session.status = this.capabilities(capabilities);
+      const codeLenses = capabilities.codeLensProvider;
+      session.resolveCodeLenses = isObject(codeLenses) && codeLenses.resolveProvider === true;
       connection.notify("initialized", {});
+      connection.notify("workspace/didChangeConfiguration", { settings: annotationSettings });
     }).catch(() => {
       session.status = unavailable("unavailable");
       session.failedAt = Date.now();
@@ -308,9 +317,11 @@ export class LanguageServerPool {
     session: Session, document: LanguageDocument, target: LanguageTarget, uri: string, feature: LanguageFeature, params: object,
   ): Promise<LanguageResult> {
     if (session.status.status !== "ready") return session.status;
-    const value = feature === "diagnostics"
+    let value = feature === "diagnostics"
       ? document.diagnostics
       : await session.connection.request(POLLING_FEATURES[feature][0], params);
+    if (feature === "codeLenses") value = await readOnlyCodeLenses(session.connection, value, session.resolveCodeLenses);
+    if (feature === "inlayHints") value = readOnlyInlayHints(value);
     if ((await resolveTarget(target))?.uri !== uri) return unavailable("stale");
     if (feature === "diagnostics" && value === undefined) return unavailable("indexing");
     return { ...session.status, value: await this.attachHierarchyIds(session, feature, value) };
