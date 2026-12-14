@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { languageCommand } from "../shared/language-rpc";
@@ -31,7 +33,9 @@ export class ReviewLanguage {
           : await this.pool.status(target);
         if (result.status !== "ready" || !("value" in result)) return result;
         const value = await sanitizeValue(target.root, result.value);
-        const parsed = z.json().safeParse(value);
+        const output = request.method === "references" && Array.isArray(value)
+          ? await referenceDetails(target.root, value) : value;
+        const parsed = z.json().safeParse(output);
         return { ...result, value: parsed.success ? parsed.data : null };
       });
 
@@ -97,4 +101,18 @@ async function sanitizeValue(root: string, value: unknown, depth = 0): Promise<u
     }
   }
   return Object.fromEntries(entries);
+}
+
+async function referenceDetails(root: string, value: unknown[]) {
+  const files = new Map<string, Promise<string[]>>();
+  return Promise.all(value.slice(0, 200).map(async (item) => {
+    const location = z.object({
+      uri: z.string(), range: z.object({ start: z.object({ line: z.number().int().nonnegative() }) }),
+    }).passthrough().safeParse(item);
+    if (!location.success) return item;
+    const path = location.data.uri;
+    if (!files.has(path)) files.set(path, readFile(join(root, path), "utf8").then((text) => text.split("\n"), () => []));
+    const lines = await files.get(path);
+    return { ...location.data, preview: lines?.[location.data.range.start.line]?.trim().slice(0, 200) };
+  }));
 }

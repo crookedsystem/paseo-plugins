@@ -5,12 +5,13 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 
 type Colors = PluginScreenProps["theme"]["colors"];
 
-export function SourceView({ text, line, column, colors, onSelectLine, onSymbol }: {
+export function SourceView({ text, line, column, colors, onSelectLine, onSymbol, occurrences }: {
   text: string;
   line: number;
   column: number;
   colors: Colors;
   onSelectLine?(line: number): void;
+  occurrences?: ReadonlyMap<number, ReadonlySet<number>>;
   onSymbol?(line: number, column: number, menu: boolean): void;
 }) {
   const scroll = useRef<ScrollView>(null);
@@ -32,7 +33,7 @@ export function SourceView({ text, line, column, colors, onSelectLine, onSymbol 
             </Pressable>
             <Text selectable style={{ flex: 1, minWidth: 0, flexShrink: 1, color: colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
               {onSymbol
-                ? <SymbolText source={source || " "} colors={colors} onSymbol={(column, menu) => onSymbol(number, column, menu)} />
+                ? <SymbolText source={source || " "} colors={colors} matches={occurrences?.get(number)} onSymbol={(column, menu) => onSymbol(number, column, menu)} />
                 : active ? <>{source.slice(0, column - 1)}<Text style={{ backgroundColor: colors.accent, color: colors.accentForeground }}>
                     {source[column - 1] ?? " "}
                   </Text>{source.slice(column)}</> : source || " "}

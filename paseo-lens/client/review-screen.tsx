@@ -57,6 +57,7 @@ type NavigationState = {
   busy?: boolean;
   error?: string;
   details?: ReactNode;
+  references?: boolean;
 };
 
 type JumpState = {
@@ -102,6 +103,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const [activityTab, setActivityTab] = useState<ActivityTab>("Threads");
   const [symbolLocation, setSymbolLocation] = useState<SourceLocation>();
   const [navigation, setNavigation] = useState<NavigationState>();
+  const [accessFilter, setAccessFilter] = useState<"All" | "Read" | "Write">("All");
   const [previewTarget, setPreviewTarget] = useState<NavigationTarget>();
   const [backStack, setBackStack] = useState<JumpState[]>([]);
   const [forwardStack, setForwardStack] = useState<JumpState[]>([]);
@@ -370,7 +372,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (!pinnedTarget || !origin) return;
     const requestId = ++navigationRequest.current;
     setPreviewTarget(undefined);
-    setNavigation({ title, origin, targets: [], busy: true });
+    const references = method === "references";
+    setAccessFilter("All");
+    setNavigation({ title, origin, targets: [], busy: true, references });
     setOpenReviewSignal((signal) => signal + 1);
     try {
       const result = await loadLanguage({ workspaceId, target: pinnedTarget, location: origin, commit: historySha, method });
@@ -378,7 +382,20 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       if (result.status !== "ready") {
         setNavigation({ title, origin, targets: [], error: result.message });
       } else {
-        setNavigation({ title, origin, targets: navigationTargets(result.value) });
+        const targets = navigationTargets(result.value);
+        if (references && result.features.includes("highlights")) {
+          const highlights = await loadLanguage({ workspaceId, target: pinnedTarget, location: origin, commit: historySha, method: "highlights" });
+          if (navigationRequest.current !== requestId) return;
+          if (highlights.status === "ready" && Array.isArray(highlights.value)) {
+            for (const highlight of highlights.value) {
+              if (!highlight || typeof highlight !== "object" || Array.isArray(highlight) || (highlight.kind !== 2 && highlight.kind !== 3)) continue;
+              const location = navigationTargets({ uri: origin.path, range: highlight.range })[0];
+              const target = targets.find((item) => item.path === origin.path && item.line === location?.line && item.column === location.column);
+              if (target) target.access = highlight.kind === 2 ? "Read" : "Write";
+            }
+          }
+        }
+        setNavigation({ title, origin, targets, references });
       }
     } catch {
       if (navigationRequest.current === requestId) setNavigation({ title, origin, targets: [], error: "The workspace host could not complete language analysis." });
@@ -392,12 +409,30 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setNavigation({
       title: "Symbol actions", origin: location, targets: [],
       details: <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"]] as const)
+        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
       </View>,
     });
     setOpenReviewSignal((signal) => signal + 1);
+  }
+
+  function selectSymbol(location: SourceLocation, menu: boolean) {
+    setSymbolLocation(location);
+    if (menu) openSymbolMenu(location);
+    else void openCodeResults("references", "References", location);
+  }
+
+  function occurrenceColumns(path: string | undefined, side?: LinePosition["side"]) {
+    if (!navigation?.references || (side && side !== navigation.origin.side)) return;
+    const columns = new Map<number, Set<number>>();
+    for (const target of navigation.targets) {
+      if (target.path !== path) continue;
+      const line = columns.get(target.line) ?? new Set<number>();
+      line.add(target.column);
+      columns.set(target.line, line);
+    }
+    return columns;
   }
 
   function jumpState(): JumpState {
@@ -578,6 +613,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     ...(backStack.at(-1)?.target === targetKey && { navigateBack: () => restoreLocation("back") }),
     ...(forwardStack.at(-1)?.target === targetKey && { navigateForward: () => restoreLocation("forward") }),
     ...(languageLocation && {
+      references: () => openCodeResults("references", "References"),
       definition: () => openCodeResults("definition", "Definition"),
       implementation: () => openCodeResults("implementation", "Implementation"),
       typeDefinition: () => openCodeResults("typeDefinition", "Type definition"),
@@ -648,9 +684,18 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             viewed={viewed} viewedPending={viewedPending} onViewed={(path) => void toggleViewed(path)} />
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
       review={navigation ? <NavigationPanel colors={colors}
-        label={navigation.title} targets={navigation.targets} busy={!!navigation.busy || previewSource.isFetching}
+        label={navigation.title} targets={navigation.targets.filter((target) => !navigation.references || accessFilter === "All" || accessFilter === target.access)} busy={!!navigation.busy || previewSource.isFetching}
         error={navigation.error} preview={previewSource.data} selected={previewTarget}
-        onClose={closeNavigation} onPreview={setPreviewTarget} onOpen={openNavigationTarget}>{navigation.details}</NavigationPanel> : loadedPR
+        onClose={closeNavigation} onPreview={setPreviewTarget} onOpen={openNavigationTarget}>
+          {navigation.details}
+          {navigation.references && navigation.targets.some((target) => target.access) && (
+            <View style={{ flexDirection: "row", gap: 5, flexWrap: "wrap" }}>
+              {(["All", "Read", "Write"] as const).map((filter) => (
+                <ReviewButton key={filter} colors={colors} label={filter} selected={accessFilter === filter} run={() => setAccessFilter(filter)} />
+              ))}
+            </View>
+          )}
+        </NavigationPanel> : loadedPR
         ? <ReviewActivity colors={colors} busy={activity.isFetching} tab={activityTab} onTab={setActivityTab} onOpen={openGitHubThread}
             feedback={activity.data?.kind === "feedback" ? activity.data : undefined}
             error={activity.data?.kind === "unavailable" ? activity.data.message : activity.isError ? "Could not contact GitHub." : undefined}
@@ -722,7 +767,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             </Text>
           </View>
           {sourceQuery.data?.kind === "text" ? <SourceView {...sourceQuery.data} colors={colors}
-                onSymbol={(line, column) => openSymbolMenu({ ...sourceLocation, line, column })}
+                occurrences={occurrenceColumns(sourceQuery.data.path, sourceLocation.side)}
+                onSymbol={(line, column, menu) => selectSymbol({ ...sourceLocation, line, column }, menu)}
                 onSelectLine={(line) => setSourceLocation({ ...sourceLocation, line, column: 1 })} />
             : <Text accessibilityRole={sourceQuery.isFetching ? undefined : "alert"} style={{ color: colors.foregroundMuted, padding: 12 }}>
               {sourceQuery.isFetching ? "Reading source…" : sourceQuery.data?.kind === "unavailable" ? sourceQuery.data.message : "Source is unavailable."}
@@ -815,7 +861,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
               {patch !== undefined && (
                 <DiffView key={lineKey} range={range} colors={colors}
-                  onSymbol={(position, column) => openSymbolMenu({ path: selectedFile.path, ...position, column })} patch={patch} mode={diffMode} active={activeLines[lineKey]}
+                  occurrences={occurrenceColumns(selectedFile.path)}
+                  onSymbol={(position, column, menu) => selectSymbol({ path: selectedFile.path, ...position, column }, menu)} patch={patch} mode={diffMode} active={activeLines[lineKey]}
                   onActivate={(position) => {
                     selectEditorLine(position);
                     range.select(position);
