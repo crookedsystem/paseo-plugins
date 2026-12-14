@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { GitHubReviewDetails } from "../shared/github-review";
 import { readReview } from "../server/read-review";
+import { disposeLocalSources } from "../server/source-text";
 import { openReview } from "../shared/review";
 
 const workspace = {
@@ -20,6 +22,7 @@ const github = { ...local, pullRequest: "https://github.com/owner/repo/pull/23" 
 test("the RPC accepts only a workspace ID and an optional GitHub PR URL", () => {
   assert.deepEqual(openReview.input.parse(local), local);
   assert.deepEqual(openReview.input.parse(github), github);
+  assert.equal(openReview.input.parse({ ...local, pullRequest: "23" }).pullRequest, "23");
   for (const input of [
     {},
     { workspaceId: " " },
@@ -56,7 +59,7 @@ test("missing, mismatched, archiving and non-Git workspaces cannot run commands"
 
 test("local review reads the selected detached worktree and preserves its edits", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "review-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(async () => { await disposeLocalSources(); rmSync(root, { recursive: true, force: true }); });
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "-q");
   const checkout = join(root, "review");
@@ -70,33 +73,33 @@ test("local review reads the selected detached worktree and preserves its edits"
   commit("Different main checkout");
   writeFileSync(join(checkout, "notes.txt"), "unfinished");
   const result = await readReview(local, { ...context, workspaceDirectory: checkout });
-  assert.deepEqual(result, { kind: "local", workspace: "Sample", head });
+  assert.equal(result.kind, "local");
+  assert.equal(result.workspace, "Sample");
+  assert(result.snapshot.head.startsWith(head));
+  assert.deepEqual(result.snapshot.files.map(({ path }) => path), ["notes.txt"]);
   assert.equal(git("-C", checkout, "status", "--porcelain"), "?? notes.txt");
 });
 
-test("the host looks up only the submitted PR and returns its title", async () => {
-  const calls: string[] = [];
-  const result = await readReview(github, workspace, async (command, args, options) => {
-    calls.push(command);
-    assert.equal(options?.cwd, workspace.workspaceDirectory);
-    if (command === "git") return { stdout: "abc1234\n", stderr: "" };
-    assert.deepEqual(args, ["pr", "view", github.pullRequest, "--json", "title", "--jq", ".title"]);
-    assert.equal(options?.env?.GH_PROMPT_DISABLED, "1");
-    return { stdout: "Make reviews easier\n", stderr: "" };
+test("PR lookup resolves the workspace directory on the daemon", async () => {
+  const details: GitHubReviewDetails = {
+    number: 23, repository: "owner/repo", url: github.pullRequest, title: "Make reviews easier",
+    author: "author", state: "OPEN", draft: false, baseRef: "main", baseSha: "a".repeat(40),
+    comparisonBaseSha: "a".repeat(40), headSha: "b".repeat(40), worktree: "/isolated/review", files: [],
+  };
+  const result = await readReview(github, workspace, async () => {
+    throw new Error("PR lookup should not run the local Git lookup");
+  }, async (directory, target) => {
+    assert.equal(directory, workspace.workspaceDirectory);
+    assert.equal(target, github.pullRequest);
+    return details;
   });
-  assert.deepEqual(calls, ["git", "gh"]);
-  assert.deepEqual(result, { kind: "github", workspace: "Sample", title: "Make reviews easier" });
+  assert.deepEqual(result, { kind: "github", workspace: "Sample", pullRequest: details });
 });
 
 test("failed Git and GitHub commands never expose host errors", async () => {
-  for (const failure of ["git", "gh"]) {
-    const calls: string[] = [];
-    const result = await readReview(github, workspace, async (command) => {
-      calls.push(command);
-      if (command === failure) throw new Error("private-token");
-      return { stdout: "abc1234\n", stderr: "" };
-    });
-    assert.deepEqual(calls, failure === "git" ? ["git"] : ["git", "gh"]);
+  async function fail(): Promise<never> { throw new Error("private-token"); }
+  for (const input of [local, github]) {
+    const result = await readReview(input, workspace, fail, fail);
     assert.equal(result.kind, "unavailable");
     assert.doesNotMatch(result.message, /private-token/);
   }
