@@ -3,7 +3,7 @@ import { z } from "zod";
 import { githubCommitSha, githubReviewTarget } from "./github-review";
 
 export const filePatch = defineRpc({
-  name: "review.filePatch",
+  name: "review.file.patch",
   input: z.strictObject({
     workspaceId: z.string().min(1),
     pullRequest: githubReviewTarget,
