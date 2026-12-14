@@ -107,7 +107,7 @@ async function referenceDetails(root: string, value: unknown[]) {
   const files = new Map<string, Promise<string[]>>();
   return Promise.all(value.slice(0, 200).map(async (item) => {
     const location = z.object({
-      uri: z.string(), range: z.object({ start: z.object({ line: z.number().int().nonnegative() }) }),
+      uri: z.string(), range: z.object({ start: z.object({ line: z.number().int().nonnegative() }).passthrough() }).passthrough(),
     }).passthrough().safeParse(item);
     if (!location.success) return item;
     const path = location.data.uri;
