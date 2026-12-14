@@ -23,27 +23,39 @@ type ReviewLayoutProps = {
   preferences: ReactNode;
   files: ReactNode;
   openCodeSignal?: number;
+  openReviewSignal?: number;
   children: ReactNode;
   review: ReactNode;
 };
 
 export function ReviewLayout({
-  theme, hostCompact, title, subtitle, number, primary, overflow, preferences, files, openCodeSignal, children, review,
+  theme, hostCompact, title, subtitle, number, primary, overflow, preferences, files, openCodeSignal, openReviewSignal, children, review,
 }: ReviewLayoutProps) {
   const { colors } = theme;
   const settings = useSettings(layoutSettings);
   const [width, setWidth] = useState<number>();
   const [pane, setPane] = useState<Pane>("Code");
+  const [openedReviewOnce, setOpenedReviewOnce] = useState(false);
   const [toolbar, setToolbar] = useState<"overflow" | "settings">();
   const codeTab = useRef<View>(null);
   useEffect(() => {
     if (openCodeSignal) setPane("Code");
   }, [openCodeSignal]);
+  useEffect(() => {
+    if (openReviewSignal) {
+      setPane("Review");
+      setOpenedReviewOnce(true);
+    }
+  }, [openReviewSignal]);
   const compact = hostCompact || (width !== undefined && width < 900);
   const showFiles = settings.status !== "ready" || settings.values.showFiles;
-  const showReview = settings.status !== "ready" || settings.values.showReview;
+  const showReview = openedReviewOnce || settings.status !== "ready" || settings.values.showReview;
 
   function togglePanel(key: "showFiles" | "showReview") {
+    if (key === "showReview" && openedReviewOnce) {
+      setOpenedReviewOnce(false);
+      if (settings.status === "ready" && !settings.values.showReview) return;
+    }
     if (settings.status !== "ready" || settings.saving) return;
     void settings.save({ ...settings.values, [key]: !settings.values[key] }, settings.revision);
   }

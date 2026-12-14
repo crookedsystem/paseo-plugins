@@ -6,6 +6,9 @@ import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
 import { reviewBlame } from "../shared/blame-rpc";
 import { BlameView } from "./blame-view";
+import { newPublishAttempt, publishAccess, publishReview } from "../shared/publish-rpc";
+import type { GitHubPublishInput, GitHubPublishReceipt } from "../shared/github-publish";
+import { PublishReview } from "./publish-review";
 import { reviewFeedback } from "../shared/feedback-rpc";
 import { ReviewActivity, type ActivityTab, type ReviewThread } from "./review-activity";
 import { reviewCommit } from "../shared/history-rpc";
@@ -69,6 +72,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   });
   const draftsStore = useSettings(draftSettings);
   const [draftAnchor, setDraftAnchor] = useState<DraftAnchor>();
+  const [showPublish, setShowPublish] = useState(false);
+  const [publishedIds, setPublishedIds] = useState<Set<string>>(new Set());
+  const [openReviewSignal, setOpenReviewSignal] = useState(0);
   const [activityTab, setActivityTab] = useState<ActivityTab>("Threads");
   const [draftError, setDraftError] = useState<string>();
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
@@ -175,6 +181,32 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     enabled: online && pinnedTarget?.kind === "github",
     retry: false,
   });
+
+  const getPublishAccess = useRpc(publishAccess);
+  const submitReview = useRpc(publishReview);
+  const allocateAttempt = useRpc(newPublishAttempt);
+
+  async function readPublishAccess() {
+    const result = await getPublishAccess({ workspaceId, target: pinnedTarget! });
+    if (result.kind === "unavailable") throw new Error(result.message);
+    return result;
+  }
+
+  async function publish(submission: GitHubPublishInput) {
+    const result = await submitReview({ workspaceId, target: pinnedTarget!, submission });
+    if (result.kind === "unavailable") throw new Error(result.message);
+    return result;
+  }
+
+  async function reviewPublished(receipt: GitHubPublishReceipt) {
+    const submitted = new Set(receipt.commentIds);
+    setPublishedIds((previous) => new Set([...previous, ...submitted]));
+    setShowPublish(false);
+    setActivityTab("Reviews");
+    setOpenReviewSignal((signal) => signal + 1);
+    if (submitted.size) await saveDrafts(drafts.filter((draft) => !submitted.has(draft.id)));
+    await activity.refetch();
+  }
 
   function openGitHubThread(thread: ReviewThread) {
     if (!thread.anchor || !loadedPR || thread.outdated) return;
@@ -388,6 +420,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
 
   function clearPullRequest() {
     updateRevision.reset();
+    setShowPublish(false);
     setDraftAnchor(undefined);
     range.clear();
     setHistorySha(undefined);
@@ -398,10 +431,20 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setSourceLocation(undefined);
   }
 
+  const draftsForPublish = !loadedPR ? [] : drafts
+    .filter((draft) => !draft.localOnly && draft.head === loadedPR.headSha && !publishedIds.has(draft.id)
+      && draft.revision === (draft.side === "old" ? loadedPR.comparisonBaseSha : loadedPR.headSha))
+    .map(({ id, path, side, startLine, endLine, body }) => ({
+      id, path, side, startLine, endLine, body, revision: loadedPR.headSha,
+    }));
+  const publishAvailable = !!loadedPR && !historySha && !stale && loadedPR.state === "OPEN";
+
   return (
     <ReviewLayout
       theme={theme} hostCompact={layout.compact} title={title} subtitle={subtitle} number={loadedPR?.number.toString()}
-      primary={{
+      primary={publishAvailable
+        ? { label: "Publish to PR", run: () => setShowPublish(true), disabled: !online }
+        : {
         label: stale ? "Open latest revision" : unavailable ? "Retry" : action,
         run: stale && submitted ? () => updateRevision.mutate(submitted) : submit,
         disabled,
@@ -417,7 +460,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         : [{ label: "Refresh workspace", run: submit }]}
       preferences={<ReviewPreferences colors={colors} settings={settings}
         shortcuts={<ReviewButton colors={colors} label="Show review shortcuts" run={() => setShowShortcutHelp(true)} />} />}
-      openCodeSignal={openCodeSignal}
+      openCodeSignal={openCodeSignal} openReviewSignal={openReviewSignal}
       files={changedFiles
         ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={changedPaths} onSelect={selectFile} />
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
@@ -445,6 +488,12 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           {commit.commit.parent?.slice(0, 8) ?? "Empty tree"} → {commit.commit.sha.slice(0, 8)}
         </Text>}
       </View>}
+      {showPublish && publishAvailable && loadedPR && (
+        <PublishReview colors={colors} destination={loadedPR.url} review={loadedPR} drafts={draftsForPublish}
+          newRequestId={async () => (await allocateAttempt({})).id}
+          getAccess={readPublishAccess} publish={publish} onPublished={(receipt) => void reviewPublished(receipt)}
+          onClose={() => setShowPublish(false)} />
+      )}
       {draftError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning, padding: 6 }}>{draftError}</Text>}
       {draftAnchor && <DraftComposer colors={colors} anchor={draftAnchor} saving={draftsStore.saving}
         onSave={saveDraft} cancel={() => setDraftAnchor(undefined)} />}
