@@ -1,6 +1,7 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useMemo, useState } from "react";
+import { ReviewButton } from "./review-layout";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 type Colors = PluginScreenProps["theme"]["colors"];
@@ -14,10 +15,13 @@ export interface ChangedFile {
   binary: boolean;
 }
 
-export function ChangedFiles({ files, selected, updated, colors, onSelect }: {
+export function ChangedFiles({ files, selected, updated, viewed, onViewed, viewedPending, colors, onSelect }: {
   files: ChangedFile[];
   selected: string | undefined;
   updated: Set<string>;
+  viewed: Set<string>;
+  onViewed(path: string): void;
+  viewedPending?: boolean;
   colors: Colors;
   onSelect(path: string): void;
 }) {
@@ -47,6 +51,14 @@ export function ChangedFiles({ files, selected, updated, colors, onSelect }: {
 
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
+      <View style={{ paddingHorizontal: 9, paddingTop: 8, gap: 5 }}>
+        <Text accessibilityLiveRegion="polite" style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+          {viewed.size} / {files.length} viewed
+        </Text>
+        <View style={{ height: 3, backgroundColor: colors.surface2, borderRadius: 3 }}>
+          <View style={{ height: 3, borderRadius: 3, backgroundColor: colors.accent, width: `${files.length ? 100 * viewed.size / files.length : 0}%` }} />
+        </View>
+      </View>
       <TextInput
         accessibilityLabel="Filter changed files" placeholder="Filter files…" placeholderTextColor={colors.foregroundMuted}
         value={filter} onChangeText={setFilter} autoCapitalize="none" autoCorrect={false}
@@ -71,7 +83,14 @@ export function ChangedFiles({ files, selected, updated, colors, onSelect }: {
               </Pressable>
             )}
             {!collapsed.has(folder) && entries.map((file) => (
-              <FileEntry key={file.path} {...{ file, colors }} selected={selected === file.path} updated={updated.has(file.path)} onSelect={onSelect} />
+              <View key={file.path} style={{ flexDirection: "row", alignItems: "center", paddingEnd: 3 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <FileEntry {...{ file, colors }} selected={selected === file.path} updated={updated.has(file.path)} onSelect={onSelect} />
+                </View>
+                <ReviewButton colors={colors} icon={viewed.has(file.path) ? "CircleCheck" : "Circle"}
+                  label={`${viewed.has(file.path) ? "Unmark" : "Mark"} ${file.path} as viewed`} iconOnly
+                  selected={viewed.has(file.path)} disabled={viewedPending} run={() => onViewed(file.path)} />
+              </View>
             ))}
           </View>
         ))}
