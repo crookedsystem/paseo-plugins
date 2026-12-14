@@ -1,4 +1,4 @@
-import { type PluginScreenProps, useHosts, useRpc } from "@getpaseo/plugin/client";
+import { type PluginScreenProps, useHosts, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
@@ -15,6 +15,8 @@ import { SourceView } from "./source-view";
 import { filePatch } from "../shared/file-patch";
 import { DiffView, type DiffMode, type LinePosition } from "./diff-view";
 import { ChangedFiles } from "./changed-files";
+import { layoutSettings } from "../shared/layout-settings";
+import { ReviewPreferences, reviewTheme } from "./review-preferences";
 import { ReviewButton, ReviewLayout } from "./review-layout";
 
 export function ReviewScreen(props: PluginScreenProps) {
@@ -30,12 +32,16 @@ export function ReviewScreen(props: PluginScreenProps) {
   return <ReviewSession key={JSON.stringify([host.id, workspaceId, target])} {...props} />;
 }
 
-function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
+function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenProps) {
+  const settings = useSettings(layoutSettings);
+  const preferences = settings.status === "ready" ? settings.values : undefined;
+  const theme = reviewTheme(hostTheme, preferences?.appearance);
   const { colors } = theme;
   const { workspaceId, target } = params;
   const github = target === "github";
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
-  const [diffMode, setDiffMode] = useState<DiffMode>("Unified");
+  const [diffModeOverride, setDiffMode] = useState<DiffMode>();
+  const diffMode = diffModeOverride ?? preferences?.diffMode ?? "Unified";
   const [showBlame, setShowBlame] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historySha, setHistorySha] = useState<string>();
@@ -223,6 +229,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
             ] : []),
           ]
         : [{ label: "Refresh workspace", run: submit }]}
+      preferences={<ReviewPreferences colors={colors} settings={settings} />}
       openCodeSignal={openCodeSignal}
       files={changedFiles
         ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={changedPaths} onSelect={selectFile} />

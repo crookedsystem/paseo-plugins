@@ -20,6 +20,7 @@ type ReviewLayoutProps = {
   number?: string;
   primary?: ReviewAction & { disabled?: boolean };
   overflow: ReviewAction[];
+  preferences: ReactNode;
   files: ReactNode;
   openCodeSignal?: number;
   children: ReactNode;
@@ -27,7 +28,7 @@ type ReviewLayoutProps = {
 };
 
 export function ReviewLayout({
-  theme, hostCompact, title, subtitle, number, primary, overflow, files, openCodeSignal, children, review,
+  theme, hostCompact, title, subtitle, number, primary, overflow, preferences, files, openCodeSignal, children, review,
 }: ReviewLayoutProps) {
   const { colors } = theme;
   const settings = useSettings(layoutSettings);
@@ -85,12 +86,7 @@ export function ReviewLayout({
           {toolbar === "overflow" && overflow.map(({ label, run }) => (
             <ReviewButton key={label} colors={colors} label={label} run={() => { setToolbar(undefined); run(); }} />
           ))}
-          {toolbar === "settings" && (
-            <>
-              <ReviewButton colors={colors} label="Show Files on desktop" selected={showFiles} run={() => togglePanel("showFiles")} disabled={settings.status !== "ready" || settings.saving} />
-              <ReviewButton colors={colors} label="Show Review on desktop" selected={showReview} run={() => togglePanel("showReview")} disabled={settings.status !== "ready" || settings.saving} />
-            </>
-          )}
+          {toolbar === "settings" && preferences}
         </View>
       )}
       {settings.saveError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning, padding: 8 }}>Could not save the panel preference.</Text>}

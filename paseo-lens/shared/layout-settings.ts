@@ -6,6 +6,8 @@ export const layoutSettings = defineSettings({
   scope: "device",
   version: 1,
   schema: z.object({
+    diffMode: z.enum(["Unified", "Split"]).default("Unified"),
+    appearance: z.enum(["System", "Light", "Dark"]).default("System"),
     showFiles: z.boolean().default(true),
     showReview: z.boolean().default(true),
   }),
