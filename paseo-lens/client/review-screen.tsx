@@ -887,8 +887,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
                   <ReviewButton key={mode} colors={colors} label={mode} selected={diffMode === mode} run={() => setDiffMode(mode)} />
                 ))}
               </View>
-              {range.range && !draftAnchor && (
-                <Pressable accessibilityRole="button" accessibilityLabel="Add comment"
+              {!draftAnchor && (
+                <Pressable accessibilityRole="button" accessibilityLabel="Add comment" disabled={!range.range}
                   {...range.commentButtonProps(() => composeDraft())}
                   style={{ alignSelf: "flex-start", padding: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 6 }}>
                   <Text style={{ color: colors.foreground }}>Add comment</Text>
