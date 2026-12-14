@@ -15,7 +15,10 @@ export const draftAnchor = z.object({
 export const reviewDraft = draftAnchor.safeExtend({
   id: z.string().min(1),
   body: z.string().max(65000).refine((value) => !!value.trim()),
-});
+}).transform(({ head, ...draft }) => ({
+  ...draft,
+  ...(head !== undefined && { head }),
+}));
 
 export const draftSettings = defineSettings({
   id: "review-drafts",
