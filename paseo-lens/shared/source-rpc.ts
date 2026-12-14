@@ -16,6 +16,7 @@ export const reviewSource = defineRpc({
     workspaceId: z.string().min(1),
     target: reviewTarget,
     location: sourceLocation,
+    commit: z.string().regex(/^(?:[a-f\d]{40}|[a-f\d]{64})$/).optional(),
   }),
   output: sourceText,
 });

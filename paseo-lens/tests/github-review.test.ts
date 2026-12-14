@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { execCommand } from "@getpaseo/plugin/server";
-import { disposeGitHubReviews, readGitHubReview } from "../server/github-review";
+import { disposeGitHubReviews, readGitHubReview, resolvePinnedGitHubReview } from "../server/github-review";
 import { githubReviewDetails, githubReviewTarget } from "../shared/github-review";
 
 test("only full GitHub PR URLs and safe positive PR numbers are accepted", () => {
@@ -127,7 +127,17 @@ test("PR snapshots are isolated, use the merge base, and retain the selected rev
   assert.equal(git(workspace, "show-ref"), priorRefs);
   assert.equal(readFileSync(join(workspace, ".git", "config"), "utf8"), priorConfig);
 
+  const gitOnly: typeof execCommand = (command, args, options) => {
+    assert.equal(command, "git");
+    return execCommand(command, args, options);
+  };
+  const cached = await resolvePinnedGitHubReview(workspace, "42", first.headSha, mergeBase, gitOnly);
+  assert.equal(cached?.worktree, first.worktree);
+  assert.equal(await resolvePinnedGitHubReview(source, "42", first.headSha, mergeBase, gitOnly), undefined);
+  assert.equal(await resolvePinnedGitHubReview(workspace, "42", first.headSha, base, gitOnly), undefined);
+
   rmSync(refreshed.worktree, { recursive: true, force: true });
+  assert.equal(await resolvePinnedGitHubReview(workspace, "42", head, mergeBase, gitOnly), undefined);
   const recovered = await readGitHubReview(workspace, "42", false, run);
   t.after(() => rmSync(dirname(recovered.worktree), { recursive: true, force: true }));
   assert.equal(recovered.headSha, head);

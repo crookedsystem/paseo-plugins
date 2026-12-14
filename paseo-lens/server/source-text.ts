@@ -1,10 +1,9 @@
 import type { SourceLocation, SourceText } from "../shared/source-text";
 import { captureLocalReview, type LocalReviewCapture } from "./local-review";
-import { reviewGit, type ReviewGit } from "./review-git";
+import { isGitObjectId, isRepositoryPath, reviewGit, type ReviewGit } from "./review-git";
 
 const MAX_LOCAL_CAPTURES = 8;
 const MAX_SOURCE_BYTES = 1024 * 1024;
-const OBJECT_ID = /^(?:[a-f\d]{40}|[a-f\d]{64})$/;
 const SNAPSHOT_MISSING = "This worktree snapshot is no longer available. Refresh the review to open source.";
 const SOURCE_MISSING = "Source is unavailable at the selected revision.";
 
@@ -65,7 +64,12 @@ export async function readLocalSource(
 ): Promise<SourceText> {
   const result = await withLocalSourceCapture(workspaceId, fingerprint, async ({ snapshot, git }) => {
     const file = snapshot.files.find(({ path }) => path === location.path);
-    if (!file) return unavailable(SOURCE_MISSING);
+    if (!file) {
+      if (!isRepositoryPath(location.path)) return unavailable(SOURCE_MISSING);
+      const base = location.side === "old" ? snapshot.head : "";
+      const revision = base || snapshot.fingerprint;
+      return readSource(git, `${base}:${location.path}`, revision, location);
+    }
     if (file.binary) return unavailable("Binary files do not have a source view.");
     const oid = location.side === "old" ? file.beforeOid : file.afterOid;
     const path = (location.side === "old" && file.previousPath) || file.path;
@@ -87,7 +91,7 @@ export async function readRevisionSource(
   workspaceDirectory: string, revision: string, location: SourceLocation,
 ): Promise<SourceText> {
   const path = location.path;
-  if (!OBJECT_ID.test(revision) || !isRepositoryPath(path)) return unavailable(SOURCE_MISSING);
+  if (!isGitObjectId(revision) || !isRepositoryPath(path)) return unavailable(SOURCE_MISSING);
   return readSource(reviewGit(workspaceDirectory), `${revision}:${path}`, revision, location);
 }
 
@@ -98,10 +102,6 @@ function snapshotKey(workspaceId: string, fingerprint: string): string {
 async function evict(entry: LocalCaptureEntry): Promise<void> {
   entry.evicted = true;
   if (entry.readers === 0) await entry.capture.dispose();
-}
-
-function isRepositoryPath(path: string): boolean {
-  return !path.includes("\0") && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 async function readSource(
