@@ -8,6 +8,7 @@ import { parseTypeHierarchy } from "../shared/type-hierarchy";
 import { parseCallHierarchy } from "../shared/call-hierarchy";
 import { HierarchyInspector } from "./hierarchy-inspector";
 import { navigationTargets, type NavigationTarget } from "../shared/navigation-targets";
+import { LanguageInfo } from "./language-info";
 import { NavigationPanel } from "./navigation-panel";
 import { languageCommand, type LanguageMethod } from "../shared/language-rpc";
 import { reviewBlame } from "../shared/blame-rpc";
@@ -415,6 +416,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
+        <ReviewButton colors={colors} label="Quick Info" run={() => void openQuickInfo(location)} />
         <ReviewButton colors={colors} label="Type and method hierarchy" run={() => openTypeHierarchy(location)} />
         <ReviewButton colors={colors} label="Call hierarchy" run={() => openCallHierarchy(location)} />
       </View>,
@@ -485,6 +487,28 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       </>,
     });
     setOpenReviewSignal((signal) => signal + 1);
+  }
+
+  async function openQuickInfo(origin: SourceLocation) {
+    if (!pinnedTarget) return;
+    const request = ++navigationRequest.current;
+    setPreviewTarget(undefined);
+    const title = "Quick Info";
+    setNavigation({ title, origin, targets: [], busy: true });
+    setOpenReviewSignal((signal) => signal + 1);
+    const input = { workspaceId, target: pinnedTarget, location: origin, commit: historySha };
+    const [hover, signature] = await Promise.allSettled([
+      loadLanguage({ ...input, method: "hover" }),
+      loadLanguage({ ...input, method: "signatureHelp" }),
+    ]);
+    if (request !== navigationRequest.current) return;
+    const hoverResult = hover.status === "fulfilled" ? hover.value : undefined;
+    const signatureResult = signature.status === "fulfilled" ? signature.value : undefined;
+    if (hoverResult?.status === "ready" || signatureResult?.status === "ready") {
+      setNavigation({ title, origin, targets: [], details: <LanguageInfo colors={colors}
+        hover={hoverResult?.status === "ready" ? hoverResult.value : undefined}
+        signature={signatureResult?.status === "ready" ? signatureResult.value : undefined} /> });
+    } else setNavigation({ title, origin, targets: [], error: "The provider has no Quick Info for this position." });
   }
 
   function selectSymbol(location: SourceLocation, menu: boolean) {
@@ -683,6 +707,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     ...(backStack.at(-1)?.target === targetKey && { navigateBack: () => restoreLocation("back") }),
     ...(forwardStack.at(-1)?.target === targetKey && { navigateForward: () => restoreLocation("forward") }),
     ...(languageLocation && {
+      quickInfo: () => openQuickInfo(languageLocation),
       references: () => openCodeResults("references", "References"),
       definition: () => openCodeResults("definition", "Definition"),
       implementation: () => openCodeResults("implementation", "Implementation"),
