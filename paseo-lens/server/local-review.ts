@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LocalReviewFile, LocalReviewSnapshot } from "../shared/local-review";
@@ -44,7 +44,11 @@ export async function captureLocalReview(workspaceDirectory: string) {
     };
     const snapshotGit = reviewGit(workspaceDirectory, snapshotEnv);
     try {
-      await copyFile(indexOutput.replace(/\n$/, ""), index);
+      const source = indexOutput.replace(/\n$/, "");
+      const metadata = await stat(source);
+      await copyFile(source, index);
+      // Keep Git's racily-clean check active for files touched when the source index was written.
+      await utimes(index, metadata.atime, Math.floor(metadata.mtimeMs / 1000));
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
       await snapshotGit(["read-tree", head]);
