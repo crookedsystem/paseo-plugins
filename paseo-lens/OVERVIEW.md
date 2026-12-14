@@ -4,4 +4,12 @@ Start a read-only review from a Git workspace in Paseo 0.21.1 or later. Open the
 
 The host needs Git and a checkout with a commit. For PRs, sign in to GitHub CLI on the host with access to the repository. The host sends the requested PR lookup to GitHub. The plugin does not change branches or files.
 
-This first version checks the review target. It does not display diffs or submit reviews.
+## Language server
+
+Paseo Lens can index the exact pinned Git source with a TypeScript language server
+installed on the workspace host. Set `PASEO_LENS_TYPESCRIPT_LANGUAGE_SERVER` to
+the absolute executable path in the daemon environment. Optionally set
+`PASEO_LENS_TSSERVER` to the absolute path to the host's `tsserver.js` if it
+is not installed alongside the language server. Review snapshots use private
+temporary roots and never run workspace checkout filters. The app reports
+missing servers, stale revisions, indexing, and unsupported features.

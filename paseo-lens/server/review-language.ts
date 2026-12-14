@@ -1,0 +1,100 @@
+import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
+import { z } from "zod";
+import type { languageCommand } from "../shared/language-rpc";
+import { readCommitReview } from "./history";
+import { LanguageServerPool, lspUriToPath } from "./language-server";
+import { LanguageTargetStore, type LanguageRootInput } from "./language-target";
+import type { PinnedReview } from "./pinned-review";
+import { reviewGit } from "./review-git";
+import { readLocalSource, readRevisionSource, withLocalSourceCapture } from "./source-text";
+
+type Request = RpcInput<typeof languageCommand>;
+type Response = RpcOutput<typeof languageCommand>;
+const unavailable = { status: "stale", message: "Language analysis is unavailable for this pinned source revision." } as const;
+
+export class ReviewLanguage {
+  private readonly pool = new LanguageServerPool();
+  private readonly roots = new LanguageTargetStore();
+
+  async query(request: Request, review: PinnedReview): Promise<Response> {
+    const location = request.location;
+    const position = { line: location.line - 1, character: location.column - 1 };
+    const workspaceId = request.workspaceId;
+    const repository = review.kind === "github" ? review.pullRequest.repository : review.directory;
+    const query = (source: LanguageRootInput) =>
+      this.roots.withTarget(source, async (target): Promise<Response> => {
+        const result = request.method
+          ? await this.pool.request(target, {
+            method: request.method, position, itemId: request.itemId,
+            query: request.query, range: request.range,
+          })
+          : await this.pool.status(target);
+        if (result.status !== "ready" || !("value" in result)) return result;
+        const value = await sanitizeValue(target.root, result.value);
+        const parsed = z.json().safeParse(value);
+        return { ...result, value: parsed.success ? parsed.data : null };
+      });
+
+    if (request.commit) {
+      const commit = await readCommitReview(review.directory, review.revision, request.commit);
+      const before = commit.files.find((file) => file.path === location.path)?.previousPath;
+      const path = location.side === "old" && before ? before : location.path;
+      const revision = location.side === "old" ? commit.commit.parent : commit.commit.sha;
+      if (!revision) return unavailable;
+      const text = await readRevisionSource(review.directory, revision, { ...location, path });
+      if (text.kind !== "text") return unavailable;
+      return await query({ workspaceId, repository, revision, path, text: text.text,
+        source: { kind: "tree", tree: revision, git: reviewGit(review.directory) } }) ?? unavailable;
+    }
+
+    if (review.kind === "local") {
+      const text = await readLocalSource(workspaceId, review.snapshot, location);
+      if (text.kind !== "text") return unavailable;
+      const result = await withLocalSourceCapture(workspaceId, review.snapshot, (capture) =>
+        query({
+          workspaceId, repository, revision: text.revision, path: text.path, text: text.text,
+          source: location.side === "old"
+            ? { kind: "tree", tree: capture.snapshot.head, git: capture.git }
+            : { kind: "index", git: capture.git },
+        }));
+      return result ?? unavailable;
+    }
+
+    const pullRequest = review.pullRequest;
+    const before = pullRequest.files.find((file) => file.path === location.path)?.previousPath;
+    const path = location.side === "old" && before ? before : location.path;
+    const revision = location.side === "old" ? pullRequest.comparisonBaseSha : review.revision;
+    const text = await readRevisionSource(review.directory, revision, { ...location, path });
+    if (text.kind !== "text") return unavailable;
+    return await query({ workspaceId, repository, revision, path, text: text.text,
+      source: { kind: "tree", tree: revision, git: reviewGit(review.directory) } }) ?? unavailable;
+  }
+
+  async close(): Promise<void> {
+    await this.pool.close();
+    await this.roots.close();
+  }
+}
+
+async function sanitizeValue(root: string, value: unknown, depth = 0): Promise<unknown> {
+  if (depth > 24) return null;
+  if (typeof value === "string") return value.replaceAll(root, ".");
+  if (Array.isArray(value)) {
+    const items = await Promise.all(value.slice(0, 100000).map((item) => sanitizeValue(root, item, depth + 1)));
+    return items.filter((item) => item !== undefined);
+  }
+  if (typeof value !== "object" || !value) return value;
+  const entries: [string, unknown][] = [];
+  for (const [key, item] of Object.entries(value)) {
+    if (["command", "data", "textEdit", "textEdits", "additionalTextEdits"].includes(key)) continue;
+    if (key === "uri" || key === "targetUri") {
+      const scoped = typeof item === "string" ? await lspUriToPath(root, item) : null;
+      if (!scoped) return undefined;
+      entries.push([key, scoped]);
+    } else {
+      const sanitized = await sanitizeValue(root, item, depth + 1);
+      if (sanitized !== undefined) entries.push([key, sanitized]);
+    }
+  }
+  return Object.fromEntries(entries);
+}

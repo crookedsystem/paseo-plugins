@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
+import { languageCommand } from "../shared/language-rpc";
 import { reviewBlame } from "../shared/blame-rpc";
 import { BlameView } from "./blame-view";
 import { newPublishAttempt, publishAccess, publishReview } from "../shared/publish-rpc";
@@ -327,6 +328,14 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     retry: false,
   });
 
+  const loadLanguage = useRpc(languageCommand);
+  const languageLocation: SourceLocation | undefined = sourceLocation ?? (selectedFile
+    ? { path: selectedFile.path, ...(activeLines[lineKey] ?? { side: "new" as const, line: 1 }), column: 1 }
+    : undefined);
+  const languageStatus = useMutation({
+    mutationFn: (location: SourceLocation) => loadLanguage({ workspaceId, target: pinnedTarget!, location, commit: historySha }),
+  });
+
   function selectFile(path: string) {
     setSourceLocation(undefined);
     setDraftAnchor(undefined);
@@ -540,11 +549,17 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         <ReviewButton colors={colors} label="Blame" selected={showBlame && !showHistory} disabled={!blamePath}
           run={() => { setShowHistory(false); setShowBlame(!showBlame); }} />
         <ReviewButton colors={colors} label="History" selected={showHistory} run={() => setShowHistory(!showHistory)} />
+        {languageLocation && <ReviewButton colors={colors} label="Language status"
+          disabled={!online || languageStatus.isPending} run={() => languageStatus.mutate(languageLocation)} />}
         {historySha && <ReviewButton colors={colors} label="Current" run={() => selectCommit(undefined)} />}
         {commit && <Text style={{ color: colors.foregroundMuted, alignSelf: "center" }}>
           {commit.commit.parent?.slice(0, 8) ?? "Empty tree"} → {commit.commit.sha.slice(0, 8)}
         </Text>}
       </View>}
+      {languageStatus.isPending && <Text style={{ color: colors.foregroundMuted, padding: 6 }}>Indexing pinned source…</Text>}
+      {languageStatus.data && <Text style={{ color: colors.foregroundMuted, padding: 6 }}>
+        {languageStatus.data.status === "ready" ? "Language server ready." : languageStatus.data.message}
+      </Text>}
       {showPublish && publishAvailable && loadedPR && (
         <PublishReview colors={colors} destination={loadedPR.url} review={loadedPR} drafts={draftsForPublish}
           newRequestId={async () => (await allocateAttempt({})).id}
