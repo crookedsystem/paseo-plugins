@@ -8,6 +8,8 @@ import { parseTypeHierarchy } from "../shared/type-hierarchy";
 import { parseCallHierarchy } from "../shared/call-hierarchy";
 import { HierarchyInspector } from "./hierarchy-inspector";
 import { navigationTargets, type NavigationTarget } from "../shared/navigation-targets";
+import { parseDocumentSymbols, parseWorkspaceSymbols } from "../shared/review-symbols";
+import { SymbolsInspector } from "./symbols-inspector";
 import { LanguageInfo } from "./language-info";
 import { NavigationPanel } from "./navigation-panel";
 import { languageCommand, type LanguageMethod } from "../shared/language-rpc";
@@ -416,6 +418,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
+        <ReviewButton colors={colors} label="Symbols" run={() => openSymbols(location)} />
         <ReviewButton colors={colors} label="Quick Info" run={() => void openQuickInfo(location)} />
         <ReviewButton colors={colors} label="Type and method hierarchy" run={() => openTypeHierarchy(location)} />
         <ReviewButton colors={colors} label="Call hierarchy" run={() => openCallHierarchy(location)} />
@@ -509,6 +512,27 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         hover={hoverResult?.status === "ready" ? hoverResult.value : undefined}
         signature={signatureResult?.status === "ready" ? signatureResult.value : undefined} /> });
     } else setNavigation({ title, origin, targets: [], error: "The provider has no Quick Info for this position." });
+  }
+
+  function openSymbols(origin: SourceLocation) {
+    if (!pinnedTarget) return;
+    const input = { workspaceId, target: pinnedTarget, location: origin, commit: historySha };
+    const key = ["paseo-lens", "symbols", host.id, workspaceId, targetKey, origin];
+    navigationRequest.current++;
+    setPreviewTarget(undefined);
+    setNavigation({ title: "Symbols", origin, targets: [], details:
+      <SymbolsInspector key={JSON.stringify(key)} colors={colors} keyPrefix={key} preview={previewInspectorTarget}
+        outline={async () => {
+          const result = await loadLanguage({ ...input, method: "documentSymbols" });
+          if (result.status !== "ready") throw new Error(result.message);
+          return parseDocumentSymbols(result.value, origin.path);
+        }}
+        search={async (query) => {
+          const result = await loadLanguage({ ...input, method: "workspaceSymbols", query });
+          if (result.status !== "ready") throw new Error(result.message);
+          return parseWorkspaceSymbols(result.value);
+        }} /> });
+    setOpenReviewSignal((signal) => signal + 1);
   }
 
   function selectSymbol(location: SourceLocation, menu: boolean) {
@@ -855,6 +879,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
             {sourceQuery.data?.kind === "text" && !draftAnchor &&
               <ReviewButton colors={colors} label="Add comment" run={() => composeDraft()} />}
+            <ReviewButton colors={colors} label="Outline" run={() => openSymbols(sourceLocation)} />
             <ReviewButton colors={colors} label="Back to diff" run={() => setSourceLocation(undefined)} />
             <Text style={{ color: colors.foreground, flexShrink: 1 }}>
               {sourceQuery.data?.kind === "text" ? sourceQuery.data.path : sourceLocation.path}
