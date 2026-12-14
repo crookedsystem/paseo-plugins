@@ -1,10 +1,12 @@
 import { type PluginScreenProps, useHosts, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
-import { languageCommand } from "../shared/language-rpc";
+import { navigationTargets, type NavigationTarget } from "../shared/navigation-targets";
+import { NavigationPanel } from "./navigation-panel";
+import { languageCommand, type LanguageMethod } from "../shared/language-rpc";
 import { reviewBlame } from "../shared/blame-rpc";
 import { BlameView } from "./blame-view";
 import { newPublishAttempt, publishAccess, publishReview } from "../shared/publish-rpc";
@@ -48,6 +50,22 @@ export function ReviewScreen(props: PluginScreenProps) {
   return <ReviewSession key={JSON.stringify([host.id, workspaceId, target])} {...props} />;
 }
 
+type NavigationState = {
+  title: string;
+  origin: SourceLocation;
+  targets: NavigationTarget[];
+  busy?: boolean;
+  error?: string;
+  details?: ReactNode;
+};
+
+type JumpState = {
+  target: string;
+  path?: string;
+  source?: SourceLocation;
+  scroll: number;
+};
+
 function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenProps) {
   const settings = useSettings(layoutSettings);
   const preferences = settings.status === "ready" ? settings.values : undefined;
@@ -82,6 +100,12 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const [publishedIds, setPublishedIds] = useState<Set<string>>(new Set());
   const [openReviewSignal, setOpenReviewSignal] = useState(0);
   const [activityTab, setActivityTab] = useState<ActivityTab>("Threads");
+  const [navigation, setNavigation] = useState<NavigationState>();
+  const [previewTarget, setPreviewTarget] = useState<NavigationTarget>();
+  const [backStack, setBackStack] = useState<JumpState[]>([]);
+  const [forwardStack, setForwardStack] = useState<JumpState[]>([]);
+  const navigationRequest = useRef(0);
+  const savedScroll = useRef<number | undefined>(undefined);
   const [draftError, setDraftError] = useState<string>();
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const [showBlame, setShowBlame] = useState(false);
@@ -332,6 +356,71 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const languageLocation: SourceLocation | undefined = sourceLocation ?? (selectedFile
     ? { path: selectedFile.path, ...(activeLines[lineKey] ?? { side: "new" as const, line: 1 }), column: 1 }
     : undefined);
+  const targetKey = JSON.stringify([pinnedTarget, historySha]);
+  const previewSource = useQuery({
+    queryKey: ["paseo-lens", "preview", host.id, workspaceId, targetKey, navigation?.origin.side, previewTarget],
+    queryFn: () => loadSource({ workspaceId, target: pinnedTarget!, commit: historySha,
+      location: { path: previewTarget!.path, side: navigation!.origin.side, line: previewTarget!.line, column: previewTarget!.column } }),
+    enabled: online && !!pinnedTarget && !!previewTarget && !!navigation,
+    retry: false,
+  });
+
+  async function openCodeResults(method: LanguageMethod, title: string, origin = languageLocation) {
+    if (!pinnedTarget || !origin) return;
+    const requestId = ++navigationRequest.current;
+    setPreviewTarget(undefined);
+    setNavigation({ title, origin, targets: [], busy: true });
+    setOpenReviewSignal((signal) => signal + 1);
+    try {
+      const result = await loadLanguage({ workspaceId, target: pinnedTarget, location: origin, commit: historySha, method });
+      if (navigationRequest.current !== requestId) return;
+      if (result.status !== "ready") {
+        setNavigation({ title, origin, targets: [], error: result.message });
+      } else {
+        setNavigation({ title, origin, targets: navigationTargets(result.value) });
+      }
+    } catch {
+      if (navigationRequest.current === requestId) setNavigation({ title, origin, targets: [], error: "The workspace host could not complete language analysis." });
+    }
+  }
+
+  function jumpState(): JumpState {
+    return { target: targetKey, path: selectedFile?.path, source: sourceLocation, scroll: scrollY.current };
+  }
+
+  function openNavigationTarget(target: NavigationTarget) {
+    if (!navigation) return;
+    setBackStack((previous) => [...previous.slice(-24), jumpState()]);
+    setForwardStack([]);
+    setSourceLocation({ path: target.path, side: navigation.origin.side, line: target.line, column: target.column });
+    setShowHistory(false);
+    setShowBlame(false);
+    setOpenCodeSignal((signal) => signal + 1);
+  }
+
+  function restoreLocation(direction: "back" | "forward") {
+    const stack = direction === "back" ? backStack : forwardStack;
+    const entry = stack.at(-1);
+    if (!entry || entry.target !== targetKey) return;
+    if (direction === "back") {
+      setBackStack(stack.slice(0, -1));
+      setForwardStack((previous) => [...previous, jumpState()]);
+    } else {
+      setForwardStack(stack.slice(0, -1));
+      setBackStack((previous) => [...previous, jumpState()]);
+    }
+    if (historySha) setHistoryPath(entry.path);
+    else setSelectedPath(entry.path);
+    savedScroll.current = entry.scroll;
+    setSourceLocation(entry.source);
+  }
+
+  function closeNavigation() {
+    navigationRequest.current++;
+    setPreviewTarget(undefined);
+    setNavigation(undefined);
+  }
+
   const languageStatus = useMutation({
     mutationFn: (location: SourceLocation) => loadLanguage({ workspaceId, target: pinnedTarget!, location, commit: historySha }),
   });
@@ -347,6 +436,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   }
 
   function selectCommit(sha: string | undefined) {
+    closeNavigation();
     setShowBlame(false);
     setDraftAnchor(undefined);
     range.clear();
@@ -467,6 +557,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       extendRangeUp: () => extendRange(-1),
     }),
     ...(selectedFile && { toggleViewed: () => toggleViewed(selectedFile.path) }),
+    ...(backStack.at(-1)?.target === targetKey && { navigateBack: () => restoreLocation("back") }),
+    ...(forwardStack.at(-1)?.target === targetKey && { navigateForward: () => restoreLocation("forward") }),
     shortcuts: () => setShowShortcutHelp(true),
   };
 
@@ -481,6 +573,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   }
 
   function clearPullRequest() {
+    closeNavigation();
     updateRevision.reset();
     setShowPublish(false);
     setDraftAnchor(undefined);
@@ -530,7 +623,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={new Set([...changedPaths, ...viewedAgain])} onSelect={selectFile}
             viewed={viewed} viewedPending={viewedPending} onViewed={(path) => void toggleViewed(path)} />
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
-      review={loadedPR
+      review={navigation ? <NavigationPanel colors={colors}
+        label={navigation.title} targets={navigation.targets} busy={!!navigation.busy || previewSource.isFetching}
+        error={navigation.error} preview={previewSource.data} selected={previewTarget}
+        onClose={closeNavigation} onPreview={setPreviewTarget} onOpen={openNavigationTarget}>{navigation.details}</NavigationPanel> : loadedPR
         ? <ReviewActivity colors={colors} busy={activity.isFetching} tab={activityTab} onTab={setActivityTab} onOpen={openGitHubThread}
             feedback={activity.data?.kind === "feedback" ? activity.data : undefined}
             error={activity.data?.kind === "unavailable" ? activity.data.message : activity.isError ? "Could not contact GitHub." : undefined}
@@ -549,6 +645,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
         <ReviewButton colors={colors} label="Blame" selected={showBlame && !showHistory} disabled={!blamePath}
           run={() => { setShowHistory(false); setShowBlame(!showBlame); }} />
         <ReviewButton colors={colors} label="History" selected={showHistory} run={() => setShowHistory(!showHistory)} />
+        {backStack.at(-1)?.target === targetKey && <ReviewButton colors={colors} label="Back to previous code location" icon="ArrowLeft" iconOnly run={() => restoreLocation("back")} />}
+        {forwardStack.at(-1)?.target === targetKey && <ReviewButton colors={colors} label="Forward to next code location" icon="ArrowRight" iconOnly run={() => restoreLocation("forward")} />}
+        {languageLocation && <ReviewButton colors={colors} label="Preview definition"
+          disabled={!online} run={() => void openCodeResults("definition", "Definition")} />}
         {languageLocation && <ReviewButton colors={colors} label="Language status"
           disabled={!online || languageStatus.isPending} run={() => languageStatus.mutate(languageLocation)} />}
         {historySha && <ReviewButton colors={colors} label="Current" run={() => selectCommit(undefined)} />}
@@ -608,7 +708,13 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             diffScrollSurface.current?.measureInWindow((_x, y, _width, height) => { scrollBox.current = { y, height }; });
           }}>
         <ScrollView ref={diffScroll} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
-          onContentSizeChange={(_width, height) => { scrollMax.current = Math.max(0, height - scrollBox.current.height); }}
+          onContentSizeChange={(_width, height) => {
+            scrollMax.current = Math.max(0, height - scrollBox.current.height);
+            if (savedScroll.current !== undefined) {
+              diffScroll.current?.scrollTo({ y: savedScroll.current, animated: false });
+              savedScroll.current = undefined;
+            }
+          }}
           onScroll={({ nativeEvent }) => {
             scrollY.current = nativeEvent.contentOffset.y;
             range.onScrollOffset(scrollY.current);
