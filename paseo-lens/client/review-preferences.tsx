@@ -49,7 +49,13 @@ export function ReviewPreferences({ colors, settings, github, shortcuts }: {
         </>
       )}
       {category === "GitHub" && (github ?? <Text style={{ color: colors.foregroundMuted }}>Paseo Lens uses the GitHub CLI account on the workspace host.</Text>)}
-      {category === "Keyboard shortcuts" && (shortcuts ?? <Text style={{ color: colors.foregroundMuted }}>Paseo manages keyboard shortcuts in app settings.</Text>)}
+      {category === "Keyboard shortcuts" && (
+        <>
+          <ReviewButton colors={colors} label="Vim navigation" selected={values?.vim}
+            run={() => save({ vim: !values?.vim })} disabled={disabled} />
+          {shortcuts}
+        </>
+      )}
       {category === "Appearance" && (
         <View style={{ flexDirection: "row", gap: 5, flexWrap: "wrap" }}>
           {(["System", "Light", "Dark"] as const).map((appearance) => (

@@ -1,6 +1,6 @@
 import { type PluginScreenProps, useHosts, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
@@ -12,6 +12,9 @@ import { reviewSource, type reviewTarget } from "../shared/source-rpc";
 import type { SourceLocation } from "../shared/source-text";
 import type { z } from "zod";
 import { SourceView } from "./source-view";
+import { parsePatch } from "../shared/patch";
+import type { ReviewKeyHandlers } from "../shared/keymap";
+import { ReviewKeyboardRegion, ReviewShortcutHelp } from "./review-keymap";
 import { filePatch } from "../shared/file-patch";
 import { DiffView, type DiffMode, type LinePosition } from "./diff-view";
 import { ChangedFiles } from "./changed-files";
@@ -42,6 +45,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
   const [diffModeOverride, setDiffMode] = useState<DiffMode>();
   const diffMode = diffModeOverride ?? preferences?.diffMode ?? "Unified";
+  const activeEditor = useRef<View>(null);
+  const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const [showBlame, setShowBlame] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historySha, setHistorySha] = useState<string>();
@@ -202,6 +207,51 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setShowHistory(false);
   }
 
+  function openSelectedSource() {
+    if (!selectedFile) return;
+    const position = activeLines[lineKey] ?? { side: selectedFile.status === "removed" || selectedFile.status === "deleted" ? "old" : "new", line: 1 };
+    setShowHistory(false);
+    setShowBlame(false);
+    setSourceLocation({ path: selectedFile.path, ...position, column: 1 });
+  }
+
+  function selectEditorLine(position: LinePosition) {
+    setActiveLines((lines) => ({ ...lines, [lineKey]: position }));
+  }
+
+  function moveDiffLine(direction: number, byHunk: boolean) {
+    if (!patch) return;
+    const active = activeLines[lineKey];
+    const hunks = parsePatch(patch);
+    const positions: LinePosition[] = hunks.flatMap((hunk) => {
+      const positions = hunk.lines.map((line): LinePosition =>
+        line.newLine === undefined ? { side: "old", line: line.oldLine! } : { side: "new", line: line.newLine });
+      if (!byHunk) return positions;
+      const firstChange = hunk.lines.findIndex((line) => line.kind !== "context");
+      return positions.slice(Math.max(0, firstChange), Math.max(0, firstChange) + 1);
+    });
+    const activeIndex = positions.findIndex((position) => position.side === active?.side && position.line === active.line);
+    const index = Math.max(0, Math.min(positions.length - 1, activeIndex + direction));
+    if (positions[index]) selectEditorLine(positions[index]);
+  }
+
+  function moveFile(direction: number) {
+    if (!changedFiles) return;
+    const index = changedFiles.findIndex((file) => file.path === selectedFile?.path);
+    const file = changedFiles[index + direction];
+    if (file) selectFile(file.path);
+  }
+
+  const keyHandlers: ReviewKeyHandlers = {
+    ...(patch && {
+      nextLine: () => moveDiffLine(1, false), previousLine: () => moveDiffLine(-1, false),
+      nextHunk: () => moveDiffLine(1, true), previousHunk: () => moveDiffLine(-1, true),
+    }),
+    nextFile: () => moveFile(1), previousFile: () => moveFile(-1),
+    ...(selectedFile && !selectedFile.binary && { openSource: openSelectedSource }),
+    shortcuts: () => setShowShortcutHelp(true),
+  };
+
   function clearPullRequest() {
     updateRevision.reset();
     setHistorySha(undefined);
@@ -229,7 +279,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             ] : []),
           ]
         : [{ label: "Refresh workspace", run: submit }]}
-      preferences={<ReviewPreferences colors={colors} settings={settings} />}
+      preferences={<ReviewPreferences colors={colors} settings={settings}
+        shortcuts={<ReviewButton colors={colors} label="Show review shortcuts" run={() => setShowShortcutHelp(true)} />} />}
       openCodeSignal={openCodeSignal}
       files={changedFiles
         ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={changedPaths} onSelect={selectFile} />
@@ -241,13 +292,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           run={() => { setShowHistory(false); setShowBlame(false); setSourceLocation(undefined); }} />
         <ReviewButton colors={colors} label="Source" disabled={!selectedFile || selectedFile.binary}
           selected={!!sourceLocation && !showBlame && !showHistory}
-          run={() => {
-            if (!selectedFile) return;
-            const position = activeLines[lineKey] ?? { side: selectedFile.status === "removed" || selectedFile.status === "deleted" ? "old" : "new", line: 1 };
-            setShowHistory(false);
-            setShowBlame(false);
-            setSourceLocation({ path: selectedFile.path, ...position, column: 1 });
-          }} />
+          run={openSelectedSource} />
         <ReviewButton colors={colors} label="Blame" selected={showBlame && !showHistory} disabled={!blamePath}
           run={() => { setShowHistory(false); setShowBlame(!showBlame); }} />
         <ReviewButton colors={colors} label="History" selected={showHistory} run={() => setShowHistory(!showHistory)} />
@@ -256,7 +301,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
           {commit.commit.parent?.slice(0, 8) ?? "Empty tree"} → {commit.commit.sha.slice(0, 8)}
         </Text>}
       </View>}
-      {showHistory && pinnedTarget ? (
+      {showShortcutHelp ? <ReviewShortcutHelp colors={colors} handlers={keyHandlers} onClose={() => setShowShortcutHelp(false)} />
+      : showHistory && pinnedTarget ? (
         <HistoryPanel workspaceId={workspaceId} hostId={host.id} target={pinnedTarget} path={selectedFile?.path}
           commit={historySha} colors={colors} select={selectCommit} />
       ) : showBlame && online ? (
@@ -280,7 +326,8 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {sourceQuery.isFetching ? "Reading source…" : sourceQuery.data?.kind === "unavailable" ? sourceQuery.data.message : "Source is unavailable."}
             </Text>}
         </View>
-      ) : <ScrollView keyboardShouldPersistTaps="handled">
+      ) : <ReviewKeyboardRegion colors={colors} focusRef={activeEditor} handlers={keyHandlers} enabled={!!preferences?.vim && !!patch}>
+        <ScrollView keyboardShouldPersistTaps="handled">
         <View style={{ padding: 14, gap: 12, minWidth: 0 }}>
           {github && !loadedPR && (
             <>
@@ -340,14 +387,17 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
               {patch !== undefined && (
                 <DiffView key={lineKey} colors={colors} patch={patch} mode={diffMode} active={activeLines[lineKey]}
-                  onActivate={(position) => setActiveLines((lines) => ({ ...lines, [lineKey]: position }))} />
+                  onActivate={(position) => {
+                    selectEditorLine(position);
+                    if (preferences?.vim) activeEditor.current?.focus();
+                  }} />
               )}
             </>
           )}
           {!selectedFile && renderResult()}
           {loadedPR && <Text selectable style={{ color: colors.foregroundMuted }}>Review worktree · {loadedPR.worktree}</Text>}
         </View>
-      </ScrollView>}
+      </ScrollView></ReviewKeyboardRegion>}
     </ReviewLayout>
   );
 }
