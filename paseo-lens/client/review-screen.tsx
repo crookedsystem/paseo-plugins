@@ -449,7 +449,9 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       if (result.status !== "ready") {
         setNavigation({ title, origin, targets: [], error: result.message });
       } else {
-        const targets = navigationTargets(result.value);
+        const analysis = result.value && typeof result.value === "object" && !Array.isArray(result.value) && "results" in result.value
+          ? result.value : undefined;
+        const targets = navigationTargets(analysis?.results ?? result.value);
         if (references && result.features.includes("highlights")) {
           const highlights = await loadLanguage({ workspaceId, target: pinnedTarget, location: origin, commit: historySha, method: "highlights" });
           if (navigationRequest.current !== requestId) return;
@@ -462,7 +464,10 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
             }
           }
         }
-        setNavigation({ title, origin, targets, references });
+        setNavigation({
+          title, origin, targets, references,
+          details: typeof analysis?.limitation === "string" ? <Text style={{ color: colors.foregroundMuted }}>{analysis.limitation}</Text> : undefined,
+        });
       }
     } catch {
       if (navigationRequest.current === requestId) setNavigation({ title, origin, targets: [], error: "The workspace host could not complete language analysis." });
@@ -476,7 +481,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     setNavigation({
       title: "Symbol actions", origin: location, targets: [],
       details: <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"]] as const)
+        {([["declaration", "Declaration"], ["definition", "Definition"], ["implementation", "Implementation"], ["typeDefinition", "Type definition"], ["references", "References"], ["relatedTests", "Related tests"], ["testSubject", "Test subject"], ["valueToHere", "Value flow to here"], ["valueFromHere", "Value flow from here"]] as const)
           .map(([method, title]) => <ReviewButton key={method} colors={colors} label={title}
             run={() => void openCodeResults(method, title, location)} />)}
         <ReviewButton colors={colors} label="Problems" run={() => void openProblems(location)} />
@@ -662,6 +667,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (!navigation) return;
     setBackStack((previous) => [...previous.slice(-24), jumpState()]);
     setForwardStack([]);
+    setSymbolLocation(undefined);
     setSourceLocation({ path: target.path, side: navigation.origin.side, line: target.line, column: target.column });
     setShowHistory(false);
     setShowBlame(false);
@@ -682,6 +688,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
     if (historySha) setHistoryPath(entry.path);
     else setSelectedPath(entry.path);
     savedScroll.current = entry.scroll;
+    setSymbolLocation(undefined);
     setSourceLocation(entry.source);
   }
 
