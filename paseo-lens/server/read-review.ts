@@ -3,9 +3,9 @@ import type { openReview, Review } from "../shared/review";
 
 import { GitHubReviewError, readGitHubReview } from "./github-review";
 
-import { readLocalReview } from "./local-review";
+import { captureLocalSource } from "./source-text";
 
-interface Workspace {
+export interface Workspace {
   id: string;
   name: string;
   title?: string | null;
@@ -17,7 +17,7 @@ interface Workspace {
 export async function readReview(
   { workspaceId, pullRequest, refreshPullRequest }: RpcInput<typeof openReview>,
   workspace: Workspace | null,
-  captureLocal = readLocalReview,
+  captureLocal = captureLocalSource,
   lookupPullRequest = readGitHubReview,
 ): Promise<Review> {
   if (
@@ -44,7 +44,7 @@ export async function readReview(
   }
 
   try {
-    return { kind: "local", workspace: name, snapshot: await captureLocal(cwd) };
+    return { kind: "local", workspace: name, snapshot: await captureLocal(workspaceId, cwd) };
   } catch {
     return { kind: "unavailable", message: "Cannot capture worktree changes. Check Git and open a checkout with a commit." };
   }
