@@ -18,6 +18,7 @@ test("links a production symbol and multiple verified test callbacks in both dir
   });
   const files = {
     "math.ts": "export function add(a: number, b: number) { return a + b; }\nexport const multiply = (a: number, b: number) => a * b;",
+    "client.ts": "import { add as total } from \"./math\";\nexport const result = total(2, 3);",
     "runtime.ts": [
       'import { add as total, multiply } from "./math";',
       'import { test as scenario } from "node:test";',
@@ -46,6 +47,8 @@ test("links a production symbol and multiple verified test callbacks in both dir
     ["runtime.ts", "adds values"],
     ["suite.ts", "adds negative numbers"],
   ]);
+  const imported = await findTestRelationships(target("client.ts"), { line: 1, character: 22 }, "tests");
+  assert.deepEqual(imported.results.map(({ label }) => label).sort(), ["adds negative numbers", "adds values"]);
   const subjects = await findTestRelationships(target("runtime.ts"), { line: 2, character: 31 }, "subject");
   assert.equal(subjects.status, "ready");
   assert.deepEqual(subjects.results.map(({ path, label, line, character }) => [path, label, line, character]), [
