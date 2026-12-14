@@ -64,7 +64,12 @@ export async function readLocalSource(
 ): Promise<SourceText> {
   const result = await withLocalSourceCapture(workspaceId, fingerprint, async ({ snapshot, git }) => {
     const file = snapshot.files.find(({ path }) => path === location.path);
-    if (!file) return unavailable(SOURCE_MISSING);
+    if (!file) {
+      if (!isRepositoryPath(location.path)) return unavailable(SOURCE_MISSING);
+      const base = location.side === "old" ? snapshot.head : "";
+      const revision = base || snapshot.fingerprint;
+      return readSource(git, `${base}:${location.path}`, revision, location);
+    }
     if (file.binary) return unavailable("Binary files do not have a source view.");
     const oid = location.side === "old" ? file.beforeOid : file.afterOid;
     const path = (location.side === "old" && file.previousPath) || file.path;
