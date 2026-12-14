@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { languageCommand } from "../shared/language-rpc";
+import { findTestRelationships } from "./test-relationships";
 import { readCommitReview } from "./history";
 import { LanguageServerPool, lspUriToPath } from "./language-server";
 import { LanguageTargetStore, type LanguageRootInput } from "./language-target";
@@ -25,6 +26,12 @@ export class ReviewLanguage {
     const repository = review.kind === "github" ? review.pullRequest.repository : review.directory;
     const query = (source: LanguageRootInput) =>
       this.roots.withTarget(source, async (target): Promise<Response> => {
+        if (request.method === "relatedTests" || request.method === "testSubject") {
+          const analysis = await findTestRelationships(target, position, request.method === "relatedTests" ? "tests" : "subject");
+          if (analysis.status !== "ready") return analysis;
+          const value = z.json().parse({ results: analysis.results, limitation: analysis.limitation });
+          return { status: "ready", features: ["relatedTests", "testSubject"], value };
+        }
         const result = request.method
           ? await this.pool.request(target, {
             method: request.method, position, itemId: request.itemId,

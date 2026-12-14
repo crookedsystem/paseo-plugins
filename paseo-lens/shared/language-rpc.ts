@@ -8,7 +8,7 @@ export const languageMethod = z.enum([
   "definition", "declaration", "implementation", "typeDefinition", "references", "hover", "signatureHelp",
   "prepareCallHierarchy", "incomingCalls", "outgoingCalls", "prepareTypeHierarchy", "supertypes", "subtypes",
   "documentSymbols", "workspaceSymbols", "foldingRanges", "selectionRanges", "highlights", "inlayHints",
-  "semanticTokens", "codeLenses", "diagnostics",
+  "semanticTokens", "codeLenses", "diagnostics", "relatedTests", "testSubject",
 ]);
 export const languagePosition = z.object({ line: z.number().int().nonnegative(), character: z.number().int().nonnegative() });
 

@@ -13,3 +13,7 @@ the absolute executable path in the daemon environment. Optionally set
 is not installed alongside the language server. Review snapshots use private
 temporary roots and never run workspace checkout filters. The app reports
 missing servers, stale revisions, indexing, and unsupported features.
+
+Related tests and Test subject use TypeScript's compiler to resolve symbols in
+explicit `node:test`, Vitest and `@jest/globals` imports. Results depend on
+the supported callback forms and imports present in the pinned files.
