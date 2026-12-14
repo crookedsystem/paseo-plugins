@@ -4,8 +4,10 @@ import { useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
+import { filePatch } from "../shared/file-patch";
+import { DiffView, type DiffMode, type LinePosition } from "./diff-view";
 import { ChangedFiles } from "./changed-files";
-import { ReviewLayout } from "./review-layout";
+import { ReviewButton, ReviewLayout } from "./review-layout";
 
 export function ReviewScreen(props: PluginScreenProps) {
   const { host, params, theme } = props;
@@ -25,6 +27,8 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const { workspaceId, target } = params;
   const github = target === "github";
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
+  const [diffMode, setDiffMode] = useState<DiffMode>("Unified");
+  const [activeLines, setActiveLines] = useState<Record<string, LinePosition>>({});
   const [selectedPath, setSelectedPath] = useState<string>();
   const [openCodeSignal, setOpenCodeSignal] = useState(0);
   const [url, setUrl] = useState("");
@@ -113,6 +117,22 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const selectedFile = changedFiles?.find((file) => file.path === selectedPath || file.previousPath === selectedPath)
     ?? changedFiles?.[0];
 
+  const loadPatch = useRpc(filePatch);
+  const patchQuery = useQuery({
+    queryKey: ["paseo-lens", "patch", host.id, workspaceId, submitted, loadedPR?.headSha, loadedPR?.comparisonBaseSha, selectedFile?.path],
+    queryFn: () => loadPatch({
+      workspaceId, pullRequest: submitted!, head: loadedPR!.headSha, base: loadedPR!.comparisonBaseSha, path: selectedFile!.path,
+    }),
+    enabled: online && !!loadedPR && !!selectedFile && !selectedFile.binary,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const localPatch = loadedLocal?.snapshot.files.find((file) => file.path === selectedFile?.path)?.patch;
+  const patch = localPatch ?? (patchQuery.data?.kind === "patch" ? patchQuery.data.text : undefined);
+  const patchError = patchQuery.data?.kind === "unavailable" ? patchQuery.data.message
+    : patchQuery.isError ? "The workspace host could not read the diff." : undefined;
+  const lineKey = JSON.stringify([loadedPR?.headSha ?? loadedLocal?.snapshot.head, selectedFile?.path]);
+
   function selectFile(path: string) {
     setSelectedPath(path);
     setChangedPaths((current) => new Set([...current].filter((changed) => changed !== path)));
@@ -188,7 +208,22 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
               </Text>
             </View>
           )}
-          {renderResult()}
+          {selectedFile && !selectedFile.binary && (
+            <>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                {(["Unified", "Split"] as const).map((mode) => (
+                  <ReviewButton key={mode} colors={colors} label={mode} selected={diffMode === mode} run={() => setDiffMode(mode)} />
+                ))}
+              </View>
+              {patchQuery.isFetching && <Text style={{ color: colors.foregroundMuted }}>Reading diff…</Text>}
+              {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
+              {patch !== undefined && (
+                <DiffView key={lineKey} colors={colors} patch={patch} mode={diffMode} active={activeLines[lineKey]}
+                  onActivate={(position) => setActiveLines((lines) => ({ ...lines, [lineKey]: position }))} />
+              )}
+            </>
+          )}
+          {!selectedFile && renderResult()}
           {loadedPR && <Text selectable style={{ color: colors.foregroundMuted }}>Review worktree · {loadedPR.worktree}</Text>}
         </View>
       </ScrollView>
