@@ -41,10 +41,10 @@ export function findTestRelationships(
 
     if (!productionFiles.has(source)) return [];
     const selected = resolvedSymbol(ts, checker, token);
-    const selectedInFile = selected?.declarations?.some((decl) => decl.getSourceFile() === source);
+    const selectedIsProduction = selected?.declarations?.some((decl) => productionFiles.has(decl.getSourceFile()));
     return Array.from(testsByFile.values()).flatMap((cases) => cases
       .filter(({ callback }) => referencedSymbols(ts, callback, checker).some((symbol) => (
-        selectedInFile ? symbol === selected : symbol.declarations?.some((decl) => decl.getSourceFile() === source)
+        selectedIsProduction ? symbol === selected : symbol.declarations?.some((decl) => decl.getSourceFile() === source)
       )))
       .map(({ call }) => {
         const title = call.arguments[0];
