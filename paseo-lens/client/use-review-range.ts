@@ -30,10 +30,11 @@ type Gesture = {
 const MARKER = "data-paseo-lens-range";
 
 export function useReviewRange({
-  onChange, scrollAtEdge,
+  onChange, scrollAtEdge, onGestureActive,
 }: {
   onChange?(range: ReviewLineRange | undefined): void;
   scrollAtEdge?(point: Point): boolean;
+  onGestureActive?(active: boolean): void;
 } = {}) {
   const scope = useId();
   const [range, setRange] = useState<ReviewLineRange>();
@@ -78,6 +79,8 @@ export function useReviewRange({
     const next = selectReviewEndpoint(previous, position, { extend, touch });
     if (!next || next === previous) return;
     gesture.current = { id, anchor: next.anchor, previous, point };
+    onGestureActive?.(true);
+    setDragging(true);
     publish(next);
   }
 
@@ -97,7 +100,6 @@ export function useReviewRange({
       ? webPosition(scope, point, side)
       : nativePosition(nativeRows.current.values(), point, side, scrollOffset.current);
     if (!endpoint || endpoint.line === selection.current?.focus.line) return;
-    setDragging(true);
     publish({ anchor: active.anchor, focus: endpoint, awaitingTouchEnd: false });
   }
 
@@ -121,6 +123,7 @@ export function useReviewRange({
     if (point) updateEndpoint(active, point);
     gesture.current = undefined;
     stopAnimation();
+    onGestureActive?.(false);
     setDragging(false);
     if (cancel) publish(active.previous);
   }
@@ -186,14 +189,19 @@ export function useReviewRange({
         onPointerCancel: (event: PointerEvent) => end(event.nativeEvent.pointerId, undefined, true),
       };
     }
+    const startTouch = (event: GestureResponderEvent) => {
+      if (gesture.current) return;
+      for (const row of nativeRows.current.values()) measure(row);
+      begin(event.nativeEvent.identifier, position, nativePoint(event), false, true);
+    };
     return {
       onStartShouldSetResponderCapture: () => true,
       onResponderTerminationRequest: () => false,
-      onResponderGrant(event: GestureResponderEvent) {
-        event.stopPropagation();
-        for (const row of nativeRows.current.values()) measure(row);
-        begin(event.nativeEvent.identifier, position, nativePoint(event), false, true);
-      },
+      onTouchStart: startTouch,
+      onTouchMove: (event: GestureResponderEvent) => move(event.nativeEvent.identifier, nativePoint(event)),
+      onTouchEnd: (event: GestureResponderEvent) => end(event.nativeEvent.identifier, nativePoint(event)),
+      onTouchCancel: (event: GestureResponderEvent) => end(event.nativeEvent.identifier, undefined, true),
+      onResponderGrant: startTouch,
       onResponderMove: (event: GestureResponderEvent) => move(event.nativeEvent.identifier, nativePoint(event)),
       onResponderRelease(event: GestureResponderEvent) {
         end(event.nativeEvent.identifier, nativePoint(event));
