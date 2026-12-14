@@ -48,7 +48,18 @@ export function ReviewPreferences({ colors, settings, github, shortcuts }: {
           </View>
         </>
       )}
-      {category === "GitHub" && (github ?? <Text style={{ color: colors.foregroundMuted }}>Paseo Lens uses the GitHub CLI account on the workspace host.</Text>)}
+      {category === "GitHub" && (
+        <>
+          <Text style={{ color: colors.foreground }}>Pull request Viewed state</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+            <ReviewButton colors={colors} label="Browser only" selected={values?.viewedMode === "browser"}
+              disabled={disabled} run={() => save({ viewedMode: "browser" })} />
+            <ReviewButton colors={colors} label="Share with GitHub" selected={values?.viewedMode === "github"}
+              disabled={disabled} run={() => save({ viewedMode: "github" })} />
+          </View>
+          {github}
+        </>
+      )}
       {category === "Keyboard shortcuts" && (
         <>
           <ReviewButton colors={colors} label="Vim navigation" selected={values?.vim}
