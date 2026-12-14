@@ -4,6 +4,8 @@ import { readGitHubPatch } from "./server/read-patch";
 import { disposeLocalSources, readGitHubSource, readLocalSource, readRevisionSource } from "./server/source-text";
 import { readCommitReview, readReviewHistory } from "./server/history";
 import { withPinnedReview } from "./server/pinned-review";
+import { readLocalBlame, readRevisionBlame } from "./server/blame";
+import { reviewBlame } from "./shared/blame-rpc";
 import { reviewCommit, reviewHistory } from "./shared/history-rpc";
 import { reviewSource } from "./shared/source-rpc";
 import { filePatch } from "./shared/file-patch";
@@ -67,6 +69,26 @@ export default function contribute(server: PluginServerContext) {
       if (result) return { kind: "commit", ...result } as const;
     } catch { /* Return a message without exposing the host's Git errors. */ }
     return { kind: "unavailable", message: "This commit is unavailable in the pinned history." } as const;
+  });
+  server.handle(reviewBlame, async ({ workspaceId, target, commit, path, side }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    try {
+      const blame = await withPinnedReview(workspaceId, workspace, target, async (review) => {
+        if (commit) {
+          const history = await readCommitReview(review.directory, review.revision, commit);
+          const revision = side === "old" ? history.commit.parent : history.commit.sha;
+          if (!revision) return { kind: "unavailable", message: "This commit has no parent." } as const;
+          const previous = history.files.find((file) => file.path === path)?.previousPath;
+          return readRevisionBlame(review.directory, revision, side === "old" && previous ? previous : path);
+        }
+        if (review.kind === "local") return readLocalBlame(workspaceId, review.snapshot, { path, side });
+        const previous = review.pullRequest.files.find((file) => file.path === path)?.previousPath;
+        const revision = side === "old" ? review.pullRequest.comparisonBaseSha : review.revision;
+        return readRevisionBlame(review.directory, revision, side === "old" && previous ? previous : path);
+      });
+      if (blame) return blame;
+    } catch { /* Keep Git errors on the workspace host. */ }
+    return { kind: "unavailable", message: "Blame is unavailable for this revision." } as const;
   });
   return async () => {
     await Promise.all([disposeGitHubReviews(), disposeLocalSources()]);

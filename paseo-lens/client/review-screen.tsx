@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
+import { reviewBlame } from "../shared/blame-rpc";
+import { BlameView } from "./blame-view";
 import { reviewCommit } from "../shared/history-rpc";
 import { HistoryPanel } from "./history-panel";
 import { reviewSource, type reviewTarget } from "../shared/source-rpc";
@@ -34,6 +36,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   const github = target === "github";
   const online = useHosts().some((entry) => entry.serverId === host.id && entry.status === "online");
   const [diffMode, setDiffMode] = useState<DiffMode>("Unified");
+  const [showBlame, setShowBlame] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historySha, setHistorySha] = useState<string>();
   const [historyPath, setHistoryPath] = useState<string>();
@@ -167,6 +170,16 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   });
   const lineKey = JSON.stringify([historySha ?? loadedPR?.headSha ?? loadedLocal?.snapshot.head, selectedFile?.path]);
 
+  const blamePath = sourceLocation?.path ?? selectedFile?.path;
+  const blameSide = sourceLocation?.side ?? activeLines[lineKey]?.side ?? "new";
+  const loadBlame = useRpc(reviewBlame);
+  const blameQuery = useQuery({
+    queryKey: ["paseo-lens", "blame", host.id, workspaceId, pinnedTarget, historySha, blamePath, blameSide],
+    queryFn: () => loadBlame({ workspaceId, target: pinnedTarget!, commit: historySha, path: blamePath!, side: blameSide }),
+    enabled: showBlame && !!blamePath && !!pinnedTarget && online,
+    retry: false,
+  });
+
   function selectFile(path: string) {
     setSourceLocation(undefined);
     if (historySha) setHistoryPath(path);
@@ -176,6 +189,7 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
   }
 
   function selectCommit(sha: string | undefined) {
+    setShowBlame(false);
     setHistorySha(sha);
     setSourceLocation(undefined);
     if (sha) setHistoryPath(selectedFile?.path);
@@ -216,6 +230,19 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
       review={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>No review activity to show.</Text>}
     >
       {pinnedTarget && <View style={{ flexDirection: "row", gap: 6, padding: 6, flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
+        <ReviewButton colors={colors} label="Diff" selected={!showHistory && !showBlame && !sourceLocation}
+          run={() => { setShowHistory(false); setShowBlame(false); setSourceLocation(undefined); }} />
+        <ReviewButton colors={colors} label="Source" disabled={!selectedFile || selectedFile.binary}
+          selected={!!sourceLocation && !showBlame && !showHistory}
+          run={() => {
+            if (!selectedFile) return;
+            const position = activeLines[lineKey] ?? { side: selectedFile.status === "removed" || selectedFile.status === "deleted" ? "old" : "new", line: 1 };
+            setShowHistory(false);
+            setShowBlame(false);
+            setSourceLocation({ path: selectedFile.path, ...position, column: 1 });
+          }} />
+        <ReviewButton colors={colors} label="Blame" selected={showBlame && !showHistory} disabled={!blamePath}
+          run={() => { setShowHistory(false); setShowBlame(!showBlame); }} />
         <ReviewButton colors={colors} label="History" selected={showHistory} run={() => setShowHistory(!showHistory)} />
         {historySha && <ReviewButton colors={colors} label="Current" run={() => selectCommit(undefined)} />}
         {commit && <Text style={{ color: colors.foregroundMuted, alignSelf: "center" }}>
@@ -225,6 +252,13 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
       {showHistory && pinnedTarget ? (
         <HistoryPanel workspaceId={workspaceId} hostId={host.id} target={pinnedTarget} path={selectedFile?.path}
           commit={historySha} colors={colors} select={selectCommit} />
+      ) : showBlame && online ? (
+        <ScrollView contentContainerStyle={{ padding: 10 }}>
+          {blameQuery.data?.kind === "blame" ? <BlameView result={blameQuery.data} colors={colors} selectCommit={selectCommit} />
+            : <Text style={{ color: colors.foregroundMuted }}>
+                {blameQuery.isFetching ? "Reading blame…" : blameQuery.data?.kind === "unavailable" ? blameQuery.data.message : "Blame is unavailable."}
+              </Text>}
+        </ScrollView>
       ) : sourceLocation && online ? (
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ padding: 8, gap: 6, flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
@@ -295,11 +329,6 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
                   <ReviewButton key={mode} colors={colors} label={mode} selected={diffMode === mode} run={() => setDiffMode(mode)} />
                 ))}
               </View>
-              <ReviewButton colors={colors} label="Open source at active line" disabled={!activeLines[lineKey]}
-                run={() => {
-                  const active = activeLines[lineKey];
-                  if (active) setSourceLocation({ path: selectedFile.path, ...active, column: 1 });
-                }} />
               {patchQuery.isFetching && <Text style={{ color: colors.foregroundMuted }}>Reading diff…</Text>}
               {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
               {patch !== undefined && (
