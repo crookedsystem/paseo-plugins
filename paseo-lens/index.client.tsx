@@ -44,15 +44,24 @@ export default function contribute(client: PluginClientContext) {
     icon: "GitCompare",
     Component: WorkspaceReviewLauncher,
   });
-  const removeLocal = client.addCommandCenterItem({
-    id: "review-workspace",
+  const reviewWorkspaceAction = "review-workspace";
+  const removeReviewWorkspaceAction = client.addAction({
+    id: reviewWorkspaceAction,
     title: "Review workspace changes",
     context: "workspace",
     icon: "GitCompare",
-    keywords: ["paseo lens", "git", "diff", "local"],
-    onSelect({ workspace, openScreen }) {
+    run({ workspace, openScreen }) {
       openWorkspaceReview(workspace.id, openScreen);
     },
+  });
+  const removeReviewWorkspaceKeybinding = client.addKeybinding({
+    action: reviewWorkspaceAction,
+    combo: "Mod+Alt+R",
+  });
+  const removeLocal = client.addCommandCenterItem({
+    id: "review-workspace",
+    action: reviewWorkspaceAction,
+    keywords: ["paseo lens", "git", "diff", "local"],
   });
   const removePullRequest = client.addCommandCenterItem({
     id: "review-pull-request",
@@ -67,6 +76,8 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     removePullRequest();
     removeLocal();
+    removeReviewWorkspaceKeybinding();
+    removeReviewWorkspaceAction();
     removeLauncher();
     removeScreen();
     removeKeymap();
