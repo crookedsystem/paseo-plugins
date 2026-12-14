@@ -6,17 +6,19 @@ import { diagnosticsAtLine, type ReviewDiagnostic } from "../shared/language-dia
 import type { LanguageRange } from "../shared/language-position";
 import { ReviewButton } from "./review-layout";
 import { SymbolText } from "./symbol-text";
+import { codeTextProps, type CodeTypography } from "./code-typography";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 
 type Colors = PluginScreenProps["theme"]["colors"];
 
-export function SourceView({ text, line, column, colors, onSelectLine, onSymbol, occurrences, annotations, folds, selection, diagnostics }: {
+export function SourceView({ text, line, column, colors, codeTypography, onSelectLine, onSymbol, occurrences, annotations, folds, selection, diagnostics }: {
   text: string;
   line: number;
   column: number;
   colors: Colors;
+  codeTypography: CodeTypography;
   onSelectLine?(line: number): void;
   diagnostics?: ReviewDiagnostic[];
   folds?: FoldingRegion[];
@@ -27,6 +29,7 @@ export function SourceView({ text, line, column, colors, onSelectLine, onSymbol,
 }) {
   const scroll = useRef<ScrollView>(null);
   const lines = useMemo(() => text.replace(/\n$/, "").split("\n"), [text]);
+  const lineNumberWidth = Math.max(38, Math.ceil(String(lines.length).length * codeTypography.fontSize * 0.75));
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const regions = folds ?? [];
   const visible = revealFoldedLine(regions, folded, line - 1);
@@ -59,7 +62,7 @@ export function SourceView({ text, line, column, colors, onSelectLine, onSymbol,
             style={{ flexDirection: "row", paddingVertical: 4, paddingHorizontal: 4, gap: 8, backgroundColor: active || withinSelection ? colors.surface2 : colors.surface0 }}
           >
             <Pressable accessibilityRole="button" accessibilityLabel={`Select source line ${number}`} onPress={() => onSelectLine?.(number)}>
-              <Text style={{ width: 38, textAlign: "right", color: active ? colors.accent : colors.foregroundMuted, fontFamily: "monospace", fontSize: 11 }}>{number}</Text>
+              <Text {...codeTextProps} style={{ width: lineNumberWidth, textAlign: "right", color: active ? colors.accent : colors.foregroundMuted, ...codeTypography }}>{number}</Text>
             </Pressable>
             {fold && <ReviewButton colors={colors} label={visible.has(fold.id) ? "Expand code fold" : "Collapse code fold"}
               icon={visible.has(fold.id) ? "ChevronRight" : "ChevronDown"} iconOnly run={() => toggleFold(fold.id)} />}
@@ -70,7 +73,7 @@ export function SourceView({ text, line, column, colors, onSelectLine, onSymbol,
               {problem.severity} · {problem.message}
             </Text>)}
             {labels.length > 0 && <Text style={{ color: colors.foregroundMuted, fontSize: 10 }}>{labels.map((entry) => entry.label).join(" · ")}</Text>}
-            <Text selectable style={{ flex: 1, minWidth: 0, flexShrink: 1, color: colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
+            <Text {...codeTextProps} selectable style={{ flex: 1, minWidth: 0, flexShrink: 1, color: colors.foreground, ...codeTypography }}>
               {onSymbol
                 ? <SymbolText source={source || " "} colors={colors} matches={occurrences?.get(number)} tokens={tokens} onSymbol={(column, menu) => onSymbol(number, column, menu)} />
                 : active ? <>{source.slice(0, column - 1)}<Text style={{ backgroundColor: colors.accent, color: colors.accentForeground }}>
