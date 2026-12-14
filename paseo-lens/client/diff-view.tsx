@@ -5,19 +5,21 @@ import { alignSplitLines, parsePatch, type DiffLine } from "../shared/patch";
 import { isLineInReviewRange } from "../shared/review-range";
 import { ReviewRangeHandle } from "./review-range-handle";
 import type { useReviewRange } from "./use-review-range";
+import { SymbolText } from "./symbol-text";
 import { ReviewButton } from "./review-layout";
 
 type Colors = PluginScreenProps["theme"]["colors"];
 export type DiffMode = "Unified" | "Split";
 export type LinePosition = { side: "old" | "new"; line: number };
 
-export function DiffView({ patch, colors, mode, active, onActivate, range }: {
+export function DiffView({ patch, colors, mode, active, onActivate, range, onSymbol }: {
   patch: string;
   colors: Colors;
   mode: DiffMode;
   active: LinePosition | undefined;
   onActivate(position: LinePosition): void;
   range: ReturnType<typeof useReviewRange>;
+  onSymbol?(position: LinePosition, column: number, menu: boolean): void;
 }) {
   const hunks = useMemo(() => parsePatch(patch), [patch]);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
@@ -50,11 +52,11 @@ export function DiffView({ patch, colors, mode, active, onActivate, range }: {
             </View>
             {mode === "Split" ? alignSplitLines(lines).map((row, rowIndex) => (
               <View key={rowIndex} style={{ flexDirection: "row", minWidth: 0 }}>
-                <DiffCell line={row.old} side="old" {...{ colors, active, onActivate, range }} />
-                <DiffCell line={row.new} side="new" {...{ colors, active, onActivate, range }} />
+                <DiffCell line={row.old} side="old" {...{ colors, active, onActivate, range, onSymbol }} />
+                <DiffCell line={row.new} side="new" {...{ colors, active, onActivate, range, onSymbol }} />
               </View>
             )) : lines.map((line, lineIndex) => (
-              <DiffCell key={lineIndex} line={line} side={line.kind === "delete" ? "old" : "new"} unified {...{ colors, active, onActivate, range }} />
+              <DiffCell key={lineIndex} line={line} side={line.kind === "delete" ? "old" : "new"} unified {...{ colors, active, onActivate, range, onSymbol }} />
             ))}
           </View>
         );
@@ -63,7 +65,7 @@ export function DiffView({ patch, colors, mode, active, onActivate, range }: {
   );
 }
 
-function DiffCell({ line, side, unified, colors, active, onActivate, range }: {
+function DiffCell({ line, side, unified, colors, active, onActivate, range, onSymbol }: {
   line?: DiffLine;
   side: LinePosition["side"];
   unified?: boolean;
@@ -71,6 +73,7 @@ function DiffCell({ line, side, unified, colors, active, onActivate, range }: {
   active: LinePosition | undefined;
   onActivate(position: LinePosition): void;
   range: ReturnType<typeof useReviewRange>;
+  onSymbol?(position: LinePosition, column: number, menu: boolean): void;
 }) {
   if (!line) return <View style={{ flex: 1, backgroundColor: colors.surface1 }} />;
   const currentLine = side === "old" ? line.oldLine : line.newLine;
@@ -106,7 +109,9 @@ function DiffCell({ line, side, unified, colors, active, onActivate, range }: {
         {line.kind === "add" ? "+" : line.kind === "delete" ? "−" : " "}
       </Text>
       <Text selectable style={{ flex: 1, minWidth: 0, flexShrink: 1, color: colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
-        {line.text.length ? line.text.replace(/\t/g, "    ") : " "}
+        {position && onSymbol
+          ? <SymbolText source={line.text || " "} colors={colors} onSymbol={(column, menu) => onSymbol(position, column, menu)} />
+          : line.text.length ? line.text.replace(/\t/g, "    ") : " "}
         {line.noNewline && <Text style={{ color: colors.foregroundMuted }}>  ⏎</Text>}
       </Text>
       {position && <ReviewRangeHandle controller={range} position={position} label={`Range handle for ${side} line ${currentLine}`}
