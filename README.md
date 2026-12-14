@@ -6,13 +6,13 @@ Personal [Paseo](https://paseo.sh) plugins. Each plugin lives in its own folder.
 |---|---|
 | [`better-worktree`](./better-worktree) | Lets you name a new worktree's branch and choose its path, adds a keyboard-driven **New worktree** screen in the command center, names the branch from the first prompt otherwise, creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`), and, after a workspace is archived, removes a clean hand-made worktree, the empty worktree folder, and the worktree's branch |
 | [`custom-shortcuts`](./custom-shortcuts) | Adds shortcuts: pane focus that works from the composer (macOS), and command center Workspaces/Actions tabs |
-| [Paseo Lens](./paseo-lens) | Opens a read-only review screen for a Git workspace or a GitHub pull request |
+| [Paseo Lens](./paseo-lens) | Reviews worktree changes and pinned GitHub pull requests in Paseo |
 
 ## Paseo Lens
 
-With plugins enabled on the workspace host, run `paseo plugin install "$PWD/paseo-lens"` from the repository root and allow **Paseo Lens** in the app. In a Git workspace, search the Command Center for **Review workspace changes** or **Review GitHub PR**. On Android, use Search in the sidebar.
+With plugins enabled on the workspace host, run `npm --prefix paseo-lens ci` and `paseo plugin install "$PWD/paseo-lens"` from the repository root. Allow **Paseo Lens** in the app. From a Git workspace, search the Command Center for **Review workspace changes** or **Review GitHub PR**. On Android, use Search in the sidebar.
 
-This first version shows the current commit or the title of a PR entered as a full github.com URL. Git and GitHub CLI run on the host. See the [requirements and limits](./paseo-lens/OVERVIEW.md) and [desktop, web and Android smoke tests](./paseo-lens/SMOKE.md).
+Browse unified and split diffs, pinned source, blame and history. Keep inline drafts on the device and choose which ones to send with **Publish to PR**. GitHub Viewed sync is optional. With a TypeScript language server configured on the host, explore symbols, references, tests and value flow. See the [requirements](./paseo-lens/OVERVIEW.md) and [entry point smoke tests](./paseo-lens/SMOKE.md).
 
 To run the checks, use `cd paseo-lens && npm ci && npm run typecheck && npm test`.
 
