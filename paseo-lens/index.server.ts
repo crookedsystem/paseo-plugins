@@ -7,6 +7,9 @@ import { withPinnedReview } from "./server/pinned-review";
 import { readLocalBlame, readRevisionBlame } from "./server/blame";
 import { reviewBlame } from "./shared/blame-rpc";
 import { reviewCommit, reviewHistory } from "./shared/history-rpc";
+import { GitHubApiError } from "./server/github-api";
+import { readGitHubThreads } from "./server/github-threads";
+import { reviewFeedback } from "./shared/feedback-rpc";
 import { reviewSource } from "./shared/source-rpc";
 import { filePatch } from "./shared/file-patch";
 import { readReview } from "./server/read-review";
@@ -89,6 +92,17 @@ export default function contribute(server: PluginServerContext) {
       if (blame) return blame;
     } catch { /* Keep Git errors on the workspace host. */ }
     return { kind: "unavailable", message: "Blame is unavailable for this revision." } as const;
+  });
+  server.handle(reviewFeedback, async ({ workspaceId, target }, { paseo }) => {
+    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    try {
+      const feedback = await withPinnedReview(workspaceId, workspace, target, (review) =>
+        review.kind === "github" ? readGitHubThreads(review.pullRequest) : Promise.resolve(undefined));
+      if (feedback) return { kind: "feedback", ...feedback } as const;
+    } catch (error) {
+      return { kind: "unavailable", message: error instanceof GitHubApiError ? error.message : "GitHub review activity is unavailable." } as const;
+    }
+    return { kind: "unavailable", message: "The pinned GitHub review is unavailable." } as const;
   });
   return async () => {
     await Promise.all([disposeGitHubReviews(), disposeLocalSources()]);

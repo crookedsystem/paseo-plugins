@@ -52,15 +52,16 @@ export function DraftComposer({ colors, anchor, saving, onSave, cancel, rangeEdi
   );
 }
 
-export function DraftList({ drafts, colors, open, remove, pending }: {
+export function DraftList({ drafts, colors, open, remove, pending, embedded }: {
   drafts: ReviewDraft[];
   colors: Colors;
   open(draft: ReviewDraft): void;
   remove(draft: ReviewDraft): void;
   pending?: boolean;
+  embedded?: boolean;
 }) {
-  return (
-    <ScrollView contentContainerStyle={{ padding: 10, gap: 8 }}>
+  const cards = (
+    <>
       {drafts.length === 0 && <Text style={{ color: colors.foregroundMuted }}>No local drafts for this review.</Text>}
       {drafts.map((draft) => (
         <View key={draft.id} style={{ gap: 7, padding: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 5 }}>
@@ -70,6 +71,8 @@ export function DraftList({ drafts, colors, open, remove, pending }: {
           <ReviewButton colors={colors} label="Delete draft" disabled={pending} run={() => remove(draft)} />
         </View>
       ))}
-    </ScrollView>
+    </>
   );
+  if (embedded) return <View style={{ gap: 8 }}>{cards}</View>;
+  return <ScrollView contentContainerStyle={{ padding: 10, gap: 8 }}>{cards}</ScrollView>;
 }

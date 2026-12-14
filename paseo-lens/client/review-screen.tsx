@@ -6,6 +6,8 @@ import { githubReviewTarget } from "../shared/github-review";
 import { openReview, type Review } from "../shared/review";
 import { reviewBlame } from "../shared/blame-rpc";
 import { BlameView } from "./blame-view";
+import { reviewFeedback } from "../shared/feedback-rpc";
+import { ReviewActivity, type ActivityTab, type ReviewThread } from "./review-activity";
 import { reviewCommit } from "../shared/history-rpc";
 import { HistoryPanel } from "./history-panel";
 import { reviewSource, type reviewTarget } from "../shared/source-rpc";
@@ -67,6 +69,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   });
   const draftsStore = useSettings(draftSettings);
   const [draftAnchor, setDraftAnchor] = useState<DraftAnchor>();
+  const [activityTab, setActivityTab] = useState<ActivityTab>("Threads");
   const [draftError, setDraftError] = useState<string>();
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const [showBlame, setShowBlame] = useState(false);
@@ -165,6 +168,30 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const pinnedTarget: z.infer<typeof reviewTarget> | undefined =
     loadedPR && submitted ? { kind: "github", pullRequest: submitted, head: loadedPR.headSha, base: loadedPR.comparisonBaseSha }
       : loadedLocal ? { kind: "local", snapshot: loadedLocal.snapshot.fingerprint } : undefined;
+  const loadFeedback = useRpc(reviewFeedback);
+  const activity = useQuery({
+    queryKey: ["paseo-lens", "activity", host.id, workspaceId, pinnedTarget],
+    queryFn: () => loadFeedback({ workspaceId, target: pinnedTarget! }),
+    enabled: online && pinnedTarget?.kind === "github",
+    retry: false,
+  });
+
+  function openGitHubThread(thread: ReviewThread) {
+    if (!thread.anchor || !loadedPR || thread.outdated) return;
+    const anchor = thread.anchor;
+    if (anchor.revision !== (anchor.side === "old" ? loadedPR.comparisonBaseSha : loadedPR.headSha)) return;
+    setHistorySha(undefined);
+    setShowHistory(false);
+    setShowBlame(false);
+    setSourceLocation(undefined);
+    setSelectedPath(thread.path);
+    setOpenCodeSignal((signal) => signal + 1);
+    range.restore({ side: anchor.side, start: anchor.startLine, end: anchor.endLine });
+    setActiveLines((current) => ({
+      ...current, [JSON.stringify([loadedPR.headSha, thread.path])]: { side: anchor.side, line: anchor.startLine },
+    }));
+  }
+
   const loadCommit = useRpc(reviewCommit);
   const commitQuery = useQuery({
     queryKey: ["paseo-lens", "commit", host.id, workspaceId, pinnedTarget, historySha],
@@ -394,8 +421,15 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
       files={changedFiles
         ? <ChangedFiles files={changedFiles} colors={colors} selected={selectedFile?.path} updated={changedPaths} onSelect={selectFile} />
         : <Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
-      review={<DraftList drafts={drafts} colors={colors} pending={draftsStore.saving}
-        open={openDraft} remove={(draft) => void saveDrafts(drafts.filter((item) => item.id !== draft.id))} />}
+      review={loadedPR
+        ? <ReviewActivity colors={colors} busy={activity.isFetching} tab={activityTab} onTab={setActivityTab} onOpen={openGitHubThread}
+            feedback={activity.data?.kind === "feedback" ? activity.data : undefined}
+            error={activity.data?.kind === "unavailable" ? activity.data.message : activity.isError ? "Could not contact GitHub." : undefined}
+            refresh={() => void activity.refetch()}
+            drafts={<DraftList drafts={drafts} colors={colors} pending={draftsStore.saving} embedded
+              open={openDraft} remove={(draft) => void saveDrafts(drafts.filter((item) => item.id !== draft.id))} />} />
+        : <DraftList drafts={drafts} colors={colors} pending={draftsStore.saving}
+            open={openDraft} remove={(draft) => void saveDrafts(drafts.filter((item) => item.id !== draft.id))} />}
     >
       {pinnedTarget && <View style={{ flexDirection: "row", gap: 6, padding: 6, flexWrap: "wrap", borderBottomWidth: 1, borderColor: colors.border }}>
         <ReviewButton colors={colors} label="Diff" selected={!showHistory && !showBlame && !sourceLocation}
