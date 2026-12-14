@@ -1,8 +1,9 @@
 import { type PluginScreenProps, useHosts, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, TextInput, View } from "react-native";
 import { openReview, pullRequestUrl } from "../shared/review";
+import { ReviewLayout } from "./review-layout";
 
 export function ReviewScreen(props: PluginScreenProps) {
   const { host, params, theme } = props;
@@ -55,19 +56,9 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     }
     if (!result) return null;
 
-    return (
-      <View style={{ backgroundColor: colors.surface1, padding: 16, gap: 8, borderRadius: 10 }}>
-        <Text style={{ color: colors.foregroundMuted }}>{result.workspace}</Text>
-        <Text selectable style={{ color: colors.foreground, fontSize: 17, fontWeight: "600" }}>
-          {result.kind === "local" ? `HEAD · ${result.head}` : result.title}
-        </Text>
-        <Text style={{ color: colors.foregroundMuted }}>
-          {result.kind === "local"
-            ? "Local diffs are not available yet."
-            : "PR files are not available yet. Your checkout is unchanged."}
-        </Text>
-      </View>
-    );
+    return <Text style={{ color: colors.foregroundMuted }}>
+      {result.kind === "local" ? "Local diffs are not available yet." : "PR files are not available yet."}
+    </Text>;
   }
 
   function submit() {
@@ -76,45 +67,49 @@ function ReviewSession({ theme, layout, params, host }: PluginScreenProps) {
     else void review.refetch();
   }
 
+  const loadedPR = online && result?.kind === "github" ? result : undefined;
+  const loadedLocal = online && result?.kind === "local" ? result : undefined;
+  const prParts = loadedPR && submitted ? new URL(submitted).pathname.split("/") : undefined;
+  const title = loadedPR?.title ?? (github ? "Open GitHub pull request" : "Current changes");
+  const subtitle = prParts
+    ? `${prParts[1]}/${prParts[2]} · GitHub pull request`
+    : [loadedLocal?.workspace, loadedLocal && `HEAD · ${loadedLocal.head}`, host.label].filter(Boolean).join(" · ");
+
+  function clearPullRequest() {
+    setUrl("");
+    setSubmitted(undefined);
+  }
+
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.surface0 }} keyboardShouldPersistTaps="handled">
-      <View style={{ padding: layout.compact ? 16 : 28, gap: 14, width: "100%", maxWidth: 680, alignSelf: "center" }}>
-        <Text style={{ color: colors.foregroundMuted }}>{host.label}</Text>
-        <Text accessibilityRole="header" style={{ color: colors.foreground, fontSize: 22, fontWeight: "600" }}>
-          {github ? "Review GitHub PR" : "Workspace review"}
-        </Text>
-        {github && (
-          <>
-            <TextInput
-              accessibilityLabel="GitHub pull request URL"
-              placeholder="https://github.com/owner/repo/pull/123"
-              placeholderTextColor={colors.foregroundMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              value={url}
-              onChangeText={(value) => {
-                setUrl(value);
-                setSubmitted(undefined);
-              }}
-              onSubmitEditing={submit}
-              style={{ color: colors.foreground, borderColor: colors.border, borderWidth: 1, borderRadius: 8, padding: 12 }}
-            />
-            {!valid && <Text style={{ color: colors.foregroundMuted }}>Enter a full github.com pull request URL.</Text>}
-          </>
-        )}
-        {renderResult()}
-        <Pressable
-          accessibilityRole="button"
-          disabled={disabled}
-          onPress={submit}
-          style={{ alignSelf: "flex-start", backgroundColor: colors.accent, borderRadius: 8, padding: 13, opacity: disabled ? 0.5 : 1 }}
-        >
-          <Text style={{ color: colors.accentForeground, fontWeight: "600" }}>
-            {unavailable ? "Retry" : action}
-          </Text>
-        </Pressable>
-      </View>
-    </ScrollView>
+    <ReviewLayout
+      theme={theme} hostCompact={layout.compact} title={title} subtitle={subtitle} number={prParts?.[4]}
+      primary={{ label: unavailable ? "Retry" : action, run: submit, disabled }}
+      overflow={github
+        ? [{ label: "Change pull request", run: clearPullRequest }]
+        : [{ label: "Refresh workspace", run: submit }]}
+      files={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>Changed files will appear here when available.</Text>}
+      review={<Text style={{ color: colors.foregroundMuted, padding: 12 }}>No review activity to show.</Text>}
+    >
+      <ScrollView keyboardShouldPersistTaps="handled">
+        <View style={{ padding: 14, gap: 12, minWidth: 0 }}>
+          {github && !loadedPR && (
+            <>
+              <TextInput
+                accessibilityLabel="GitHub pull request URL"
+                placeholder="https://github.com/owner/repo/pull/123"
+                placeholderTextColor={colors.foregroundMuted}
+                autoCapitalize="none" autoCorrect={false} keyboardType="url"
+                value={url}
+                onChangeText={(value) => { setUrl(value); setSubmitted(undefined); }}
+                onSubmitEditing={submit}
+                style={{ color: colors.foreground, borderColor: colors.border, borderWidth: 1, borderRadius: 8, padding: 12 }}
+              />
+              {!valid && <Text style={{ color: colors.foregroundMuted }}>Enter a full github.com pull request URL.</Text>}
+            </>
+          )}
+          {renderResult()}
+        </View>
+      </ScrollView>
+    </ReviewLayout>
   );
 }
