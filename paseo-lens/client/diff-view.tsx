@@ -12,13 +12,14 @@ type Colors = PluginScreenProps["theme"]["colors"];
 export type DiffMode = "Unified" | "Split";
 export type LinePosition = { side: "old" | "new"; line: number };
 
-export function DiffView({ patch, colors, mode, active, onActivate, range, onSymbol }: {
+export function DiffView({ patch, colors, mode, active, onActivate, range, onSymbol, occurrences }: {
   patch: string;
   colors: Colors;
   mode: DiffMode;
   active: LinePosition | undefined;
   onActivate(position: LinePosition): void;
   range: ReturnType<typeof useReviewRange>;
+  occurrences?: ReadonlyMap<number, ReadonlySet<number>>;
   onSymbol?(position: LinePosition, column: number, menu: boolean): void;
 }) {
   const hunks = useMemo(() => parsePatch(patch), [patch]);
@@ -52,11 +53,11 @@ export function DiffView({ patch, colors, mode, active, onActivate, range, onSym
             </View>
             {mode === "Split" ? alignSplitLines(lines).map((row, rowIndex) => (
               <View key={rowIndex} style={{ flexDirection: "row", minWidth: 0 }}>
-                <DiffCell line={row.old} side="old" {...{ colors, active, onActivate, range, onSymbol }} />
-                <DiffCell line={row.new} side="new" {...{ colors, active, onActivate, range, onSymbol }} />
+                <DiffCell line={row.old} side="old" {...{ colors, active, onActivate, range, onSymbol, occurrences }} />
+                <DiffCell line={row.new} side="new" {...{ colors, active, onActivate, range, onSymbol, occurrences }} />
               </View>
             )) : lines.map((line, lineIndex) => (
-              <DiffCell key={lineIndex} line={line} side={line.kind === "delete" ? "old" : "new"} unified {...{ colors, active, onActivate, range, onSymbol }} />
+              <DiffCell key={lineIndex} line={line} side={line.kind === "delete" ? "old" : "new"} unified {...{ colors, active, onActivate, range, onSymbol, occurrences }} />
             ))}
           </View>
         );
@@ -65,7 +66,7 @@ export function DiffView({ patch, colors, mode, active, onActivate, range, onSym
   );
 }
 
-function DiffCell({ line, side, unified, colors, active, onActivate, range, onSymbol }: {
+function DiffCell({ line, side, unified, colors, active, onActivate, range, onSymbol, occurrences }: {
   line?: DiffLine;
   side: LinePosition["side"];
   unified?: boolean;
@@ -73,6 +74,7 @@ function DiffCell({ line, side, unified, colors, active, onActivate, range, onSy
   active: LinePosition | undefined;
   onActivate(position: LinePosition): void;
   range: ReturnType<typeof useReviewRange>;
+  occurrences?: ReadonlyMap<number, ReadonlySet<number>>;
   onSymbol?(position: LinePosition, column: number, menu: boolean): void;
 }) {
   if (!line) return <View style={{ flex: 1, backgroundColor: colors.surface1 }} />;
@@ -110,7 +112,7 @@ function DiffCell({ line, side, unified, colors, active, onActivate, range, onSy
       </Text>
       <Text selectable style={{ flex: 1, minWidth: 0, flexShrink: 1, color: colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
         {position && onSymbol
-          ? <SymbolText source={line.text || " "} colors={colors} onSymbol={(column, menu) => onSymbol(position, column, menu)} />
+          ? <SymbolText source={line.text || " "} colors={colors} matches={currentLine ? occurrences?.get(currentLine) : undefined} onSymbol={(column, menu) => onSymbol(position, column, menu)} />
           : line.text.length ? line.text.replace(/\t/g, "    ") : " "}
         {line.noNewline && <Text style={{ color: colors.foregroundMuted }}>  ⏎</Text>}
       </Text>
