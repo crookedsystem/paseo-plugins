@@ -1,0 +1,9 @@
+{
+  "id": "wrap-tree",
+  "name": "Wrap tree",
+  "description": "A compact project tree that wraps workspace titles, host names and every workspace label.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.21.1"
+  }
+}

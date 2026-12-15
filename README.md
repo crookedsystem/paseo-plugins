@@ -6,6 +6,18 @@ Personal [Paseo](https://paseo.sh) plugins. Each plugin lives in its own folder.
 |---|---|
 | [`better-worktree`](./better-worktree) | Lets you name a new worktree's branch and choose its path, adds a keyboard-driven **New worktree** screen in the command center, names the branch from the first prompt otherwise, creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`), and, after a workspace is archived, removes a clean hand-made worktree, the empty worktree folder, and the worktree's branch |
 | [`custom-shortcuts`](./custom-shortcuts) | Adds shortcuts: pane focus that works from the composer (macOS), and command center Workspaces/Actions tabs |
+| [`wrap-tree`](./wrap-tree/OVERVIEW.md) | Shows a collapsible project tree with full workspace titles, host names and labels on narrow screens |
+
+## wrap-tree
+
+Enable plugins on a trusted host under **Settings → Plugins**. Install from Git or use the [local installation steps](./wrap-tree/OVERVIEW.md).
+
+```bash
+paseo plugin add git:crookedsystem/paseo-plugins:wrap-tree
+paseo plugin ls
+```
+
+Allow the plugin on your device, then choose **Settings → Sidebar → Sidebar view → Wrap tree**. Choose **Default view** there to switch back.
 
 ## custom-shortcuts
 
