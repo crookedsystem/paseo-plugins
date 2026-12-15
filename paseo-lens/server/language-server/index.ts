@@ -87,10 +87,10 @@ interface Session {
 }
 
 const messages = {
-  "missing-server": "Configure a TypeScript language server on the workspace host.",
+  "missing-server": "Set PASEO_LENS_TYPESCRIPT_LANGUAGE_SERVER in the workspace host's daemon environment, restart that daemon, and reopen the review.",
   indexing: "The language server is indexing this revision.",
   unsupported: "The language server does not provide this feature for the selected source.",
-  stale: "The selected revision is no longer available for language analysis.",
+  stale: "The selected revision is no longer available for language analysis. Choose Current in History and refresh the review.",
   unavailable: "The language server could not complete the request.",
 } satisfies Record<Unavailable["status"], string>;
 

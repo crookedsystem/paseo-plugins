@@ -8,6 +8,9 @@ The host needs Git and a checkout with a commit. For PRs, sign in to GitHub CLI 
 
 ## Language server
 
+Unified and Split highlight TypeScript and TSX using the pinned source, even
+when the workspace host has no language server.
+
 Paseo Lens can index the exact pinned Git source with a TypeScript language server
 installed on the workspace host. Set `PASEO_LENS_TYPESCRIPT_LANGUAGE_SERVER` to
 the absolute executable path in the daemon environment. Optionally set
@@ -15,6 +18,8 @@ the absolute executable path in the daemon environment. Optionally set
 is not installed alongside the language server. Review snapshots use private
 temporary roots and never run workspace checkout filters. The app reports
 missing servers, stale revisions, indexing, and unsupported features.
+When an older revision is unavailable, choose **Current** in **History** and
+refresh to capture the latest changes before looking up references.
 
 Related tests and Test subject use TypeScript's compiler to resolve symbols in
 explicit `node:test`, Vitest and `@jest/globals` imports. Results depend on

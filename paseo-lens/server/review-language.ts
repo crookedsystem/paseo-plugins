@@ -7,6 +7,7 @@ import { findValueFlow } from "./value-flow";
 import { findTestRelationships } from "./test-relationships";
 import { readCommitReview } from "./history";
 import { LanguageServerPool, lspUriToPath } from "./language-server";
+import { targetLanguage } from "./language-server/targets";
 import { LanguageTargetStore, type LanguageRootInput } from "./language-target";
 import type { PinnedReview } from "./pinned-review";
 import { reviewGit } from "./review-git";
@@ -14,7 +15,14 @@ import { readLocalSource, readRevisionSource, withLocalSourceCapture } from "./s
 
 type Request = RpcInput<typeof languageCommand>;
 type Response = RpcOutput<typeof languageCommand>;
-const unavailable = { status: "stale", message: "Language analysis is unavailable for this pinned source revision." } as const;
+const stale = {
+  status: "stale",
+  message: "The selected source is unavailable. Choose Current in History and refresh the review to try the latest snapshot.",
+} as const;
+const notIndexed = {
+  status: "unavailable",
+  message: "This revision could not be indexed. Try Current in History, then refresh the review. For a large repository, try a smaller Git workspace.",
+} as const;
 
 export class ReviewLanguage {
   private readonly pool = new LanguageServerPool();
@@ -25,8 +33,11 @@ export class ReviewLanguage {
     const position = { line: location.line - 1, character: location.column - 1 };
     const workspaceId = request.workspaceId;
     const repository = review.kind === "github" ? review.pullRequest.repository : review.directory;
-    const query = (source: LanguageRootInput) =>
-      this.roots.withTarget(source, async (target): Promise<Response> => {
+    const query = async (source: LanguageRootInput): Promise<Response> => {
+      if (!targetLanguage(source.path)) {
+        return { status: "unsupported", message: "Select a TypeScript or JavaScript file for language analysis." };
+      }
+      const response = await this.roots.withTarget(source, async (target): Promise<Response> => {
         if (request.method === "relatedTests" || request.method === "testSubject") {
           const analysis = await findTestRelationships(target, position, request.method === "relatedTests" ? "tests" : "subject");
           if (analysis.status !== "ready") return analysis;
@@ -53,22 +64,24 @@ export class ReviewLanguage {
         const parsed = z.json().safeParse(output);
         return { ...result, value: parsed.success ? parsed.data : null };
       });
+      return response ?? notIndexed;
+    };
 
     if (request.commit) {
       const commit = await readCommitReview(review.directory, review.revision, request.commit);
       const before = commit.files.find((file) => file.path === location.path)?.previousPath;
       const path = location.side === "old" && before ? before : location.path;
       const revision = location.side === "old" ? commit.commit.parent : commit.commit.sha;
-      if (!revision) return unavailable;
+      if (!revision) return stale;
       const text = await readRevisionSource(review.directory, revision, { ...location, path });
-      if (text.kind !== "text") return unavailable;
+      if (text.kind !== "text") return stale;
       return await query({ workspaceId, repository, revision, path, text: text.text,
-        source: { kind: "tree", tree: revision, git: reviewGit(review.directory) } }) ?? unavailable;
+        source: { kind: "tree", tree: revision, git: reviewGit(review.directory) } });
     }
 
     if (review.kind === "local") {
       const text = await readLocalSource(workspaceId, review.snapshot, location);
-      if (text.kind !== "text") return unavailable;
+      if (text.kind !== "text") return stale;
       const result = await withLocalSourceCapture(workspaceId, review.snapshot, (capture) =>
         query({
           workspaceId, repository, revision: text.revision, path: text.path, text: text.text,
@@ -76,7 +89,7 @@ export class ReviewLanguage {
             ? { kind: "tree", tree: capture.snapshot.head, git: capture.git }
             : { kind: "index", git: capture.git },
         }));
-      return result ?? unavailable;
+      return result ?? stale;
     }
 
     const pullRequest = review.pullRequest;
@@ -84,9 +97,9 @@ export class ReviewLanguage {
     const path = location.side === "old" && before ? before : location.path;
     const revision = location.side === "old" ? pullRequest.comparisonBaseSha : review.revision;
     const text = await readRevisionSource(review.directory, revision, { ...location, path });
-    if (text.kind !== "text") return unavailable;
+    if (text.kind !== "text") return stale;
     return await query({ workspaceId, repository, revision, path, text: text.text,
-      source: { kind: "tree", tree: revision, git: reviewGit(review.directory) } }) ?? unavailable;
+      source: { kind: "tree", tree: revision, git: reviewGit(review.directory) } });
   }
 
   async close(): Promise<void> {
