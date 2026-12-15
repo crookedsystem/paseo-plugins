@@ -1,0 +1,9 @@
+{
+  "id": "paseo-lens",
+  "name": "Paseo Lens",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.21.1",
+    "app": ">0.19.2"
+  }
+}
