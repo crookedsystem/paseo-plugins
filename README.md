@@ -6,7 +6,7 @@ Personal [Paseo](https://paseo.sh) plugins. Each plugin lives in its own folder.
 |---|---|
 | [`better-worktree`](./better-worktree) | Lets you name a new worktree's branch and choose its path, adds a keyboard-driven **New worktree** screen in the command center, names the branch from the first prompt otherwise, creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`), and, after a workspace is archived, removes a clean hand-made worktree, the empty worktree folder, and the worktree's branch |
 | [`custom-shortcuts`](./custom-shortcuts) | Adds shortcuts: pane focus that works from the composer (macOS), and command center Workspaces/Actions tabs |
-| [`wrap-tree`](./wrap-tree/OVERVIEW.md) | Shows a collapsible project tree with full workspace titles, host names and labels on narrow screens |
+| [`wrap-tree`](./wrap-tree/OVERVIEW.md) | Groups workspaces by status or project and wraps titles, host names and labels on narrow screens |
 
 ## wrap-tree
 

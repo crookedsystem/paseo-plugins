@@ -1,8 +1,8 @@
 Wrap tree is a client-only [sidebar view](https://paseo.sh/docs/plugins/sidebar-views) for Paseo 0.21.1 or later.
 
-Tap a project to fold or expand it. Its host name stays visible under the project title, even when folded. Hosts with the same display name also show their server IDs. Each host has its own **No project** group for unassigned workspaces.
+The view starts with the status groups from Paseo's Workspaces list. Tap a heading to fold or expand its group. To group by project instead, open **Display preferences** beside **Workspaces** and select **Project**. Workspaces without a project appear under **No project** on each host.
 
-Tap a workspace to open it. The selected row is highlighted. The icon shows its status, and screen readers announce the status along with the title and labels. Each row grows to fit its contents. Labels wrap onto new lines, and long labels wrap inside their badges.
+Tap a workspace to open it. The selected row is highlighted. The host and all labels sit under the title. Long titles, host names and individual labels wrap onto as many lines as they need. If two hosts share a name, their server IDs distinguish them.
 
 ## Install from a local checkout
 
@@ -22,6 +22,6 @@ Paseo loads local plugins in place. To adjust spacing or typography, edit `style
 
 ## Limits
 
-- The view shows all `workspace.labels`. The [plugin API](https://paseo.sh/docs/plugins/reference#workspace-row-badge-items) lets other plugins add badges to the default sidebar, but custom views cannot read or render those contributions.
-- The tree lists projects with workspaces. Folded groups reset when the view remounts.
-- Use the default view for workspace management actions such as editing labels.
+- Paseo supplies project icons, status names and theme sizes. The SDK exposes label names without their assigned colors, so the view uses Paseo's sky tint for every label. It cannot display [badges contributed by other plugins](https://paseo.sh/docs/plugins/reference#workspace-row-badge-items).
+- Custom views cannot embed the built-in row or its menus. The display menu switches grouping. The row menu opens the workspace or copies its path or branch name. Switch to **Default view** for other actions and filters.
+- Grouping and folds reset when the view remounts. The tree only includes projects with workspaces. Waiting rows read their count once and listen for host updates.
