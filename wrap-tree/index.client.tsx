@@ -10,9 +10,10 @@ import {
   type PluginSidebarViewProps,
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
-import { copyText, Icon, Modal, ProjectIcon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ProjectIcon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
+import { defaults, DisplayMenu, projectGroup, useDisplay, WorkspaceMenu, type Preferences } from "./client/menus";
 
 const styles = {
   line: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -58,37 +59,8 @@ function hostName(hosts: readonly PluginHostSummary[], hostId: string) {
 type TreeProps = Pick<PluginSidebarViewProps, "active" | "navigation" | "theme"> & {
   touch: boolean;
   hosts: readonly PluginHostSummary[];
-  byProject: boolean;
+  prefs: Preferences;
 };
-
-function Menu({ title, theme, close, items }: {
-  title: string;
-  theme: PluginTheme;
-  close: () => void;
-  items: (readonly [string, string, () => void | Promise<unknown>])[];
-}) {
-  const toast = useToast();
-  return (
-    <Modal open title={title} onOpenChange={close}>
-      <Modal.Content contentContainerStyle={{ padding: 12 }}>
-        {items.map(([icon, label, run]) => (
-          <Pressable key={label} accessibilityRole="button" style={[styles.line, { padding: 12 }]}
-            onPress={async () => {
-              try {
-                await run();
-                close();
-              } catch {
-                toast.error(`Could not run “${label}”.`);
-              }
-            }}>
-            <Icon name={icon} size={16} color={theme.colors.foregroundMuted} />
-            <Text style={{ color: theme.colors.foreground }}>{label}</Text>
-          </Pressable>
-        ))}
-      </Modal.Content>
-    </Modal>
-  );
-}
 
 // The sidebar snapshot omits waitingOn. Only waiting rows need the full descriptor.
 function WaitingCount({ reference, theme }: { reference: WorkspaceRef; theme: PluginTheme }) {
@@ -124,7 +96,7 @@ function WaitingCount({ reference, theme }: { reference: WorkspaceRef; theme: Pl
   );
 }
 
-function WorkspaceRow({ reference, active, navigation, theme, hosts, touch, byProject }: TreeProps & { reference: WorkspaceRef }) {
+function WorkspaceRow({ reference, active, navigation, theme, hosts, touch, prefs }: TreeProps & { reference: WorkspaceRef }) {
   const workspace = useWorkspace(reference);
   const [menu, setMenu] = useState(false);
   if (!workspace) return null;
@@ -133,7 +105,15 @@ function WorkspaceRow({ reference, active, navigation, theme, hosts, touch, byPr
   const colors = sidebarColors(theme);
   const { fontSize } = theme;
   const selected = active.workspace?.key === reference.key;
-  const title = workspace.title?.trim() || workspace.name;
+  const byProject = prefs.group === "project" && !workspace.pinnedAt;
+  const title = (prefs.title === "branch" && branch) || workspace.title?.trim() || workspace.name;
+  const contextMenu = Platform.OS === "web" ? {
+    onContextMenu(event: { preventDefault(): void; stopPropagation(): void }) {
+      event.preventDefault();
+      event.stopPropagation();
+      setMenu(true);
+    },
+  } : {};
   const host = hostName(hosts, reference.hostId);
   const color = colors[indicators[indicator][1]];
   const titleSize = fontSize?.base ?? 14;
@@ -142,10 +122,10 @@ function WorkspaceRow({ reference, active, navigation, theme, hosts, touch, byPr
   const size = touch ? 20 : 16;
 
   return (
-    <View style={[styles.row, selected && { backgroundColor: colors.surface2 }]}>
+    <View {...contextMenu} style={[styles.row, selected && { backgroundColor: colors.surface2 }]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[title, host, ...labels, indicatorLabel ?? indicator].join(", ")}
+        accessibilityLabel={[title, prefs.host && host, ...(prefs.labels ? labels : []), indicatorLabel ?? indicator].filter(Boolean).join(", ")}
         accessibilityState={{ selected }}
         onPress={() => navigation.openWorkspace(reference)}
         onLongPress={() => setMenu(true)}
@@ -168,14 +148,20 @@ function WorkspaceRow({ reference, active, navigation, theme, hosts, touch, byPr
             <Text style={[styles.body, titleStyle]}>
               {title}
             </Text>
-            {indicator === "waiting" && <WaitingCount reference={reference} theme={theme} />}
+            {prefs.waiting && indicator === "waiting" && <WaitingCount reference={reference} theme={theme} />}
           </View>
           <View style={styles.meta}>
-            <View style={styles.host}>
+            {prefs.project && workspace.projectDisplayName &&
+              <Text style={[secondary, { color: colors.foregroundMuted }]}>{workspace.projectDisplayName}</Text>}
+            {prefs.branch && branch && title !== branch &&
+              <Text style={[secondary, { color: colors.foregroundMuted }]}>{branch}</Text>}
+            {prefs.diff && workspace.diffStat &&
+              <Text style={[secondary, { color: colors.foregroundMuted }]}>+{workspace.diffStat.additions} −{workspace.diffStat.deletions}</Text>}
+            {prefs.host && <View style={styles.host}>
               <View style={{ paddingTop: 2 }}><Icon name="Cloud" size={12} color={colors.foregroundMuted} /></View>
               <Text style={[secondary, { flexShrink: 1, color: colors.foregroundMuted }]}>{host}</Text>
-            </View>
-            {labels.map((label) => (
+            </View>}
+            {prefs.labels && labels.map((label) => (
               <View key={label} style={[styles.chip, { backgroundColor: colors.tint }]}>
                 <Text style={[secondary, { color: colors.label }]}>{label}</Text>
               </View>
@@ -187,11 +173,8 @@ function WorkspaceRow({ reference, active, navigation, theme, hosts, touch, byPr
         onPress={() => setMenu(true)} hitSlop={6} style={{ position: "absolute", right: 12, top: 10 }}>
         <Icon name="EllipsisVertical" size={16} color={colors.foregroundMuted} />
       </Pressable>
-      {menu && <Menu title={title} theme={theme} close={() => setMenu(false)} items={[
-        ["FolderOpen", "Open workspace", () => navigation.openWorkspace(reference)],
-        ["Copy", "Copy path", () => copyText(workspace.directory)],
-        ...(branch ? [["GitBranch", "Copy branch name", () => copyText(branch)] as const] : []),
-      ]} />}
+      {menu && <WorkspaceMenu workspace={workspace} host={host} theme={theme} close={() => setMenu(false)}
+        open={() => navigation.openWorkspace(reference)} />}
     </View>
   );
 }
@@ -204,21 +187,21 @@ function ProjectTile({ reference, size, color }: { reference: WorkspaceRef; size
 function Section({ group, ...tree }: TreeProps & { group: Group<WorkspaceRef> }) {
   const [expanded, setExpanded] = useState(true);
   const colors = sidebarColors(tree.theme);
-  const status = tree.byProject ? null : indicators[group.key as WorkspaceIndicator];
+  const status = tree.prefs.group === "status" && indicators[group.key as WorkspaceIndicator];
   const size = tree.touch ? 20 : 16;
   return (
     <View style={{ paddingBottom: 14 }}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} accessibilityLabel={group.title ?? group.key}
+      {group.key !== "all" && <Pressable accessibilityRole="button" accessibilityState={{ expanded }} accessibilityLabel={group.title ?? group.key}
         onPress={() => setExpanded(!expanded)}
         style={[styles.line, styles.row, { minHeight: tree.touch ? 44 : 30, paddingVertical: 4 }]}>
-        {status
+        {group.key === "pinned" ? <Icon name="Pin" size={size} color={colors.foregroundMuted} /> : status
           ? <Icon name={status[0]} size={size} color={colors[status[1]]} />
           : <ProjectTile reference={group.items[0]} size={size} color={colors.foregroundMuted} />}
         <Text style={[styles.body, { fontSize: 13, lineHeight: 16, fontWeight: "500", color: colors.foregroundMuted }]}>
           {group.title}
         </Text>
         <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={16} color={colors.foregroundMuted} />
-      </Pressable>
+      </Pressable>}
       {expanded && group.items.map((reference) => (
         <WorkspaceRow key={reference.key} reference={reference} {...tree} />
       ))}
@@ -235,14 +218,31 @@ function compareStatus(a: PluginWorkspaceSnapshot, b: PluginWorkspaceSnapshot) {
 
 function WrapTree({ active, navigation, theme, layout }: PluginSidebarViewProps) {
   const [expanded, setExpanded] = useState(true);
-  const [byProject, setByProject] = useState(false);
+  const settings = useDisplay();
+  const prefs = settings.status === "ready" ? settings.values : defaults;
   const [display, setDisplay] = useState(false);
   const hosts = useHosts();
+  const filtered = prefs.hosts.length + prefs.projects.length + prefs.tags.length > 0;
   const groups = useWorkspaces({
-    orderBy: byProject ? "projectDisplayName" : compareStatus,
-    groupBy: ({ project, projectDisplayName, hostId, indicator, indicatorLabel }) => byProject
-      ? { key: project?.key ?? `unassigned:${hostId}`, title: project ? projectDisplayName || project.id : "No project" }
-      : { key: indicator, title: indicatorLabel ?? indicators[indicator][2] },
+    where: (item) => (prefs.background || !item.background)
+      && (!prefs.hosts.length || prefs.hosts.includes(item.hostId))
+      && (!prefs.projects.length || prefs.projects.includes(projectGroup(item).key))
+      && (!prefs.tags.length || item.labels.some((label) => prefs.tags.includes(label))),
+    orderBy: (a, b) => {
+      if (a.pinnedAt || b.pinnedAt) return (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? "");
+      if (prefs.group === "status" || prefs.sort === "status") return compareStatus(a, b);
+      if (prefs.group === "project") {
+        const order = (a.projectDisplayName ?? "").localeCompare(b.projectDisplayName ?? "");
+        if (order) return order;
+      }
+      return (b[prefs.sort] ?? "").localeCompare(a[prefs.sort] ?? "");
+    },
+    groupBy: (item) => {
+      if (item.pinnedAt) return { key: "pinned", title: "Pinned" };
+      if (prefs.group === "none") return "all";
+      if (prefs.group === "project") return projectGroup(item);
+      return { key: item.indicator, title: item.indicatorLabel ?? indicators[item.indicator][2] };
+    },
   });
   const color = theme.colors.foregroundMuted;
   const touch = layout.compact || layout.platform !== "web";
@@ -256,16 +256,14 @@ function WrapTree({ active, navigation, theme, layout }: PluginSidebarViewProps)
           <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} color={color} />
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Display preferences" hitSlop={8} onPress={() => setDisplay(true)}>
-          <Icon name="Settings2" size={14} color={color} />
+          <Icon name={filtered ? "ListFilter" : "Settings2"} size={14} color={color} />
         </Pressable>
       </View>
-      {display && <Menu title="Group by" theme={theme} close={() => setDisplay(false)} items={[
-        [byProject ? "Circle" : "CircleCheck", "Status", () => setByProject(false)],
-        [byProject ? "CircleCheck" : "Circle", "Project", () => setByProject(true)],
-      ]} />}
-      {expanded && groups.length === 0 && <Text style={{ color, padding: 8 }}>No workspaces</Text>}
+      {display && <DisplayMenu theme={theme} close={() => setDisplay(false)} settings={settings}
+        hostName={(id) => hostName(hosts, id)} />}
+      {expanded && groups.length === 0 && <Text style={{ color, padding: 8 }}>{filtered ? "No workspaces match these filters" : "No workspaces"}</Text>}
       {expanded && groups.map((group) => (
-        <Section key={group.key} group={group} byProject={byProject} active={active}
+        <Section key={group.key} group={group} prefs={prefs} active={active}
           navigation={navigation} theme={theme} hosts={hosts} touch={touch} />
       ))}
     </ScrollView>

@@ -1,8 +1,25 @@
 Wrap tree is a client-only [sidebar view](https://paseo.sh/docs/plugins/sidebar-views) for Paseo 0.21.1 or later.
 
-The view starts with the status groups from Paseo's Workspaces list. Tap a heading to fold or expand its group. To group by project instead, open **Display preferences** beside **Workspaces** and select **Project**. Workspaces without a project appear under **No project** on each host.
+Tap a workspace to open it. The selected row is highlighted. Titles, host names and labels wrap across lines. If two hosts share a name, their server IDs distinguish them.
 
-Tap a workspace to open it. The selected row is highlighted. The host and all labels sit under the title. Long titles, host names and individual labels wrap onto as many lines as they need. If two hosts share a name, their server IDs distinguish them.
+## Workspace actions
+
+Right-click a row, press and hold it, or choose **⋮**. The same menu opens for all three gestures. Changes apply to the workspace on its own host.
+
+- Pin or unpin a workspace. Pinned workspaces appear above the list.
+- Rename a workspace. Save an empty title to restore the default.
+- Add a label by name or toggle labels already in use on that host.
+- Open the workspace, copy its path or copy its branch name when available.
+- Archive a workspace after checking its host and path in the confirmation dialog. Archiving can remove managed worktrees.
+
+## Display preferences
+
+Open **Display preferences** beside **Workspaces**. Wrap tree saves these settings on this device separately from the default sidebar.
+
+- Group by **Status** (the default), **Project** or **None**. Tap a heading to fold the group. Workspaces without a project appear under **No project** on each host.
+- Status groups have a fixed order. In project and ungrouped views, sort by creation time or last prompt. Ungrouped lists also offer status and status change.
+- Choose the workspace title or branch as the main text. Show or hide hosts, projects, labels, branches, diff stats, waiting counts and background workspaces.
+- Filter by host, project or label. Selections within one filter match any selected value. Different filters apply together. **Clear filters** restores the full list, including when a selected host is offline.
 
 ## Install from a local checkout
 
@@ -23,5 +40,5 @@ Paseo loads local plugins in place. To adjust spacing or typography, edit `style
 ## Limits
 
 - Paseo supplies project icons, status names and theme sizes. The SDK exposes label names without their assigned colors, so the view uses Paseo's sky tint for every label. It cannot display [badges contributed by other plugins](https://paseo.sh/docs/plugins/reference#workspace-row-badge-items).
-- Custom views cannot embed the built-in row or its menus. The display menu switches grouping. The row menu opens the workspace or copies its path or branch name. Switch to **Default view** for other actions and filters.
-- Grouping and folds reset when the view remounts. The tree only includes projects with workspaces. Waiting rows read their count once and listen for host updates.
+- Custom views cannot embed the built-in menus. Use **Default view** for unread state, bulk selection, manual ordering and metadata such as pull requests and checks.
+- Fold state resets when the view remounts. Only projects with workspaces appear. Waiting rows read their count once and listen for host updates when counts are visible.
