@@ -166,7 +166,7 @@ export default function contribute(server: PluginServerContext) {
     } catch {
       return { status: "unavailable", message: "The host could not complete language analysis." } as const;
     }
-    return { status: "stale", message: "The pinned source revision is no longer available." } as const;
+    return { status: "stale", message: "The pinned source revision is no longer available. Choose Current in History and refresh the review." } as const;
   });
   return async () => {
     await language.close();

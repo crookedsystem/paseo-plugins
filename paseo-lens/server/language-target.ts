@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { resolveTarget, type LanguageTarget } from "./language-server/targets";
+import { dirname, extname, join } from "node:path";
+import { resolveTarget, targetLanguage, type LanguageTarget } from "./language-server/targets";
 
 const MAX_ROOTS = 6;
 const IDLE_MS = 180_000;
@@ -152,6 +152,9 @@ async function collectBlobs(source: LanguageSource): Promise<SourceBlob[]> {
       continue;
     }
     if (!usablePath(path)) continue;
+    // The provider indexes JavaScript, TypeScript, and JSON project inputs.
+    const extension = extname(path).toLowerCase();
+    if (!targetLanguage(path) && extension !== ".json" && extension !== ".jsonc") continue;
     files.push({ oid, path, size: tree ? Number(size) : undefined });
     if (files.length > MAX_FILES) throw new Error("The language snapshot contains too many files.");
   }

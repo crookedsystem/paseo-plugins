@@ -42,6 +42,7 @@ import type { ReviewKeyHandlers } from "../shared/keymap";
 import { ReviewKeyboardRegion, ReviewShortcutHelp } from "./review-keymap";
 import { filePatch } from "../shared/file-patch";
 import { DiffView, type DiffMode, type LinePosition } from "./diff-view";
+import { diffSyntaxLines, supportsDiffSyntax } from "./diff-syntax";
 import { ChangedFiles } from "./changed-files";
 import { layoutSettings } from "../shared/layout-settings";
 import { ReviewPreferences, reviewTheme } from "./review-preferences";
@@ -356,6 +357,30 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
   const patchError = patchQuery.data?.kind === "unavailable" ? patchQuery.data.message
     : patchQuery.isError ? "The workspace host could not read the diff." : undefined;
   const loadSource = useRpc(reviewSource);
+  const diffPath = selectedFile?.path;
+  const oldDiffPath = selectedFile?.previousPath ?? diffPath;
+  const diffSyntax = useQuery({
+    queryKey: ["paseo-lens", "diff-syntax", host.id, workspaceId, pinnedTarget, historySha, diffPath, oldDiffPath],
+    queryFn: async () => {
+      async function read(side: LinePosition["side"], path: string | undefined) {
+        if (!path || !supportsDiffSyntax(path)) return;
+        const source = await loadSource({
+          workspaceId, target: pinnedTarget!, commit: historySha,
+          location: { path: diffPath!, side, line: 1, column: 1 },
+        });
+        if (source.kind === "text") return diffSyntaxLines(path, source.text);
+      }
+      const [before, after] = await Promise.allSettled([read("old", oldDiffPath), read("new", diffPath)]);
+      return {
+        old: before.status === "fulfilled" ? before.value : undefined,
+        new: after.status === "fulfilled" ? after.value : undefined,
+      };
+    },
+    enabled: online && !!pinnedTarget && !!patch && !sourceLocation &&
+      !!diffPath && (supportsDiffSyntax(diffPath) || !!oldDiffPath && supportsDiffSyntax(oldDiffPath)),
+    staleTime: Infinity,
+    gcTime: 0,
+  });
   const sourceQuery = useQuery({
     queryKey: ["paseo-lens", "source", host.id, workspaceId, pinnedTarget, historySha, sourceLocation],
     queryFn: () => loadSource({ workspaceId, target: pinnedTarget!, location: sourceLocation!, commit: historySha }),
@@ -1112,7 +1137,7 @@ function ReviewSession({ theme: hostTheme, layout, params, host }: PluginScreenP
               {patchQuery.isFetching && <Text style={{ color: colors.foregroundMuted }}>Reading diff…</Text>}
               {patchError && <Text accessibilityRole="alert" style={{ color: colors.statusWarning }}>{patchError}</Text>}
               {patch !== undefined && (
-                <DiffView key={lineKey} range={range} colors={colors} codeTypography={codeTypography}
+                <DiffView key={lineKey} range={range} colors={colors} codeTypography={codeTypography} syntax={diffSyntax.data}
                   occurrences={occurrenceColumns(selectedFile.path)}
                   onSymbol={(position, column, menu) => selectSymbol({ path: selectedFile.path, ...position, column }, menu)} patch={patch} mode={diffMode} active={activeLines[lineKey]}
                   onActivate={(position) => {

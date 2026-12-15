@@ -8,12 +8,13 @@ import type { useReviewRange } from "./use-review-range";
 import { SymbolText } from "./symbol-text";
 import { ReviewButton } from "./review-layout";
 import { codeTextProps, type CodeTypography } from "./code-typography";
+import type { SyntaxLine } from "./diff-syntax";
 
 type Colors = PluginScreenProps["theme"]["colors"];
 export type DiffMode = "Unified" | "Split";
 export type LinePosition = { side: "old" | "new"; line: number };
 
-export function DiffView({ patch, colors, codeTypography, mode, active, onActivate, range, onSymbol, occurrences }: {
+export function DiffView({ patch, colors, codeTypography, mode, active, onActivate, range, onSymbol, occurrences, syntax }: {
   patch: string;
   colors: Colors;
   codeTypography: CodeTypography;
@@ -22,6 +23,7 @@ export function DiffView({ patch, colors, codeTypography, mode, active, onActiva
   onActivate(position: LinePosition): void;
   range: ReturnType<typeof useReviewRange>;
   occurrences?: ReadonlyMap<number, ReadonlySet<number>>;
+  syntax?: Partial<Record<LinePosition["side"], ReadonlyMap<number, SyntaxLine>>>;
   onSymbol?(position: LinePosition, column: number, menu: boolean): void;
 }) {
   const { hunks, lineNumberDigits } = useMemo(() => {
@@ -36,6 +38,7 @@ export function DiffView({ patch, colors, codeTypography, mode, active, onActiva
   }, [patch]);
   const lineNumberWidth = Math.max(26, Math.ceil(lineNumberDigits * codeTypography.fontSize * 0.75));
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const cellProps = { colors, codeTypography, lineNumberWidth, active, onActivate, range, onSymbol, occurrences, syntax };
 
   function toggle(index: number) {
     setCollapsed((current) => {
@@ -65,11 +68,11 @@ export function DiffView({ patch, colors, codeTypography, mode, active, onActiva
             </View>
             {mode === "Split" ? alignSplitLines(lines).map((row, rowIndex) => (
               <View key={rowIndex} style={{ flexDirection: "row", minWidth: 0 }}>
-                <DiffCell line={row.old} side="old" {...{ colors, codeTypography, lineNumberWidth, active, onActivate, range, onSymbol, occurrences }} />
-                <DiffCell line={row.new} side="new" {...{ colors, codeTypography, lineNumberWidth, active, onActivate, range, onSymbol, occurrences }} />
+                <DiffCell line={row.old} side="old" {...cellProps} />
+                <DiffCell line={row.new} side="new" {...cellProps} />
               </View>
             )) : lines.map((line, lineIndex) => (
-              <DiffCell key={lineIndex} line={line} side={line.kind === "delete" ? "old" : "new"} unified {...{ colors, codeTypography, lineNumberWidth, active, onActivate, range, onSymbol, occurrences }} />
+              <DiffCell key={lineIndex} line={line} side={line.kind === "delete" ? "old" : "new"} unified {...cellProps} />
             ))}
           </View>
         );
@@ -78,7 +81,7 @@ export function DiffView({ patch, colors, codeTypography, mode, active, onActiva
   );
 }
 
-function DiffCell({ line, side, unified, colors, codeTypography, lineNumberWidth, active, onActivate, range, onSymbol, occurrences }: {
+function DiffCell({ line, side, unified, colors, codeTypography, lineNumberWidth, active, onActivate, range, onSymbol, occurrences, syntax }: {
   line?: DiffLine;
   side: LinePosition["side"];
   unified?: boolean;
@@ -89,10 +92,12 @@ function DiffCell({ line, side, unified, colors, codeTypography, lineNumberWidth
   onActivate(position: LinePosition): void;
   range: ReturnType<typeof useReviewRange>;
   occurrences?: ReadonlyMap<number, ReadonlySet<number>>;
+  syntax?: Partial<Record<LinePosition["side"], ReadonlyMap<number, SyntaxLine>>>;
   onSymbol?(position: LinePosition, column: number, menu: boolean): void;
 }) {
   if (!line) return <View style={{ flex: 1, backgroundColor: colors.surface1 }} />;
   const currentLine = side === "old" ? line.oldLine : line.newLine;
+  const syntaxLine = currentLine === undefined ? undefined : syntax?.[side]?.get(currentLine);
   const position = currentLine === undefined ? undefined : { side, line: currentLine };
   const alternate = unified && line.kind === "context" && line.oldLine !== undefined ? { side: "old" as const, line: line.oldLine } : undefined;
   const selected = (active?.side === side && active.line === currentLine)
@@ -126,7 +131,9 @@ function DiffCell({ line, side, unified, colors, codeTypography, lineNumberWidth
       </Text>
       <Text {...codeTextProps} selectable style={{ flex: 1, minWidth: 0, flexShrink: 1, color: colors.foreground, ...codeTypography }}>
         {position && onSymbol
-          ? <SymbolText source={line.text || " "} colors={colors} matches={currentLine ? occurrences?.get(currentLine) : undefined} onSymbol={(column, menu) => onSymbol(position, column, menu)} />
+          ? <SymbolText source={line.text || " "} colors={colors} matches={occurrences?.get(position.line)}
+              syntax={syntaxLine?.text === line.text ? syntaxLine.spans : undefined}
+              onSymbol={(column, menu) => onSymbol(position, column, menu)} />
           : line.text.length ? line.text.replace(/\t/g, "    ") : " "}
         {line.noNewline && <Text style={{ color: colors.foregroundMuted }}>  ⏎</Text>}
       </Text>
