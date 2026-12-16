@@ -1,7 +1,7 @@
 {
   "id": "wrap-tree",
   "name": "Wrap tree",
-  "description": "Group workspaces by status or project and wrap long titles, host names and labels.",
+  "description": "Wrap long titles and badges in Paseo's default sidebar on desktop and web.",
   "media": [],
   "requirements": {
     "paseo": ">=0.21.1"

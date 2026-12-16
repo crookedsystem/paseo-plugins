@@ -6,7 +6,7 @@ Personal [Paseo](https://paseo.sh) plugins. Each plugin lives in its own folder.
 |---|---|
 | [`better-worktree`](./better-worktree) | Lets you name a new worktree's branch and choose its path, adds a keyboard-driven **New worktree** screen in the command center, names the branch from the first prompt otherwise, creates the worktree at a configurable path relative to the source repository (default `../<repo>__worktrees/<branch>`), and, after a workspace is archived, removes a clean hand-made worktree, the empty worktree folder, and the worktree's branch |
 | [`custom-shortcuts`](./custom-shortcuts) | Adds shortcuts: pane focus that works from the composer (macOS), and command center Workspaces/Actions tabs |
-| [`wrap-tree`](./wrap-tree/OVERVIEW.md) | Wraps titles, hosts and labels on narrow screens. Includes workspace actions, grouping, sorting and filters |
+| [`wrap-tree`](./wrap-tree/OVERVIEW.md) | Wraps titles, machine names, branches and badges in Paseo's default desktop and web sidebar |
 
 ## wrap-tree
 
@@ -17,7 +17,7 @@ paseo plugin add git:crookedsystem/paseo-plugins:wrap-tree
 paseo plugin ls
 ```
 
-Allow the plugin on your device, then choose **Settings → Sidebar → Sidebar view → Wrap tree**. Choose **Default view** there to switch back.
+Allow the plugin on desktop or web and keep **Settings → Sidebar → Sidebar view → Default view** selected. Disable the plugin to restore single-line rows. Native mobile builds require a [separate source patch](./wrap-tree/OVERVIEW.md#android-and-ios).
 
 ## custom-shortcuts
 

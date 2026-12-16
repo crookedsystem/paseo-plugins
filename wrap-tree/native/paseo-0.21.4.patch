@@ -1,0 +1,225 @@
+diff --git a/packages/app/src/components/sidebar-workspace-list.tsx b/packages/app/src/components/sidebar-workspace-list.tsx
+index 75f5989..00ee67c 100644
+--- a/packages/app/src/components/sidebar-workspace-list.tsx
++++ b/packages/app/src/components/sidebar-workspace-list.tsx
+@@ -1114,2 +1114,3 @@ function WorkspaceRowInner({
+               <SidebarWorkspaceRowContent
++                wrap
+                 workspace={workspace}
+diff --git a/packages/app/src/components/sidebar/sidebar-workspace-row-content.tsx b/packages/app/src/components/sidebar/sidebar-workspace-row-content.tsx
+index eaf0139..4e31e5c 100644
+--- a/packages/app/src/components/sidebar/sidebar-workspace-row-content.tsx
++++ b/packages/app/src/components/sidebar/sidebar-workspace-row-content.tsx
+@@ -31,2 +31,3 @@ import {
+ } from "@/components/sidebar/workspace-trailing";
++import { WorkspaceRowWrap } from "@/contexts/workspace-row-wrap";
+ import { useAppSettings } from "@/hooks/use-settings";
+@@ -160,2 +161,3 @@ export type SidebarWorkspaceRowSubject = Pick<
+ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowContent({
++  wrap = false,
+   workspace,
+@@ -179,2 +181,3 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
+ }: {
++  wrap?: boolean;
+   workspace: SidebarWorkspaceRowSubject;
+@@ -260,3 +263,3 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
+                 style={titleStyle}
+-                numberOfLines={1}
++                numberOfLines={wrap ? undefined : 1}
+                 testID={`sidebar-workspace-title-${workspace.workspaceKey}`}
+@@ -275,11 +278,13 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
+           <View style={metaStyle}>
+-            <WorkspaceMetaRow
+-              currentBranch={workspace.currentBranch}
+-              projectName={leadingProjectName}
+-              hostBadge={hostBadge ?? null}
+-              prHint={workspace.prHint}
+-              serviceSummary={serviceSummary}
+-              labels={labels}
+-              workspace={workspace}
+-            />
++            <WorkspaceRowWrap.Provider value={wrap}>
++              <WorkspaceMetaRow
++                currentBranch={workspace.currentBranch}
++                projectName={leadingProjectName}
++                hostBadge={hostBadge ?? null}
++                prHint={workspace.prHint}
++                serviceSummary={serviceSummary}
++                labels={labels}
++                workspace={workspace}
++              />
++            </WorkspaceRowWrap.Provider>
+           </View>
+diff --git a/packages/app/src/components/sidebar/workspace-meta-row/index.tsx b/packages/app/src/components/sidebar/workspace-meta-row/index.tsx
+index 3c01007..e4859e1 100644
+--- a/packages/app/src/components/sidebar/workspace-meta-row/index.tsx
++++ b/packages/app/src/components/sidebar/workspace-meta-row/index.tsx
+@@ -1 +1,2 @@
++import { useWorkspaceRowWrap } from "@/contexts/workspace-row-wrap";
+ import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
+@@ -128,2 +129,3 @@ export function WorkspaceMetaLine({
+ }) {
++  const wrap = useWorkspaceRowWrap();
+   const pluginItems = usePluginWorkspaceRowBadgeItems(workspace?.serverId ?? null);
+@@ -133,3 +135,3 @@ export function WorkspaceMetaLine({
+   return (
+-    <View style={styles.row}>
++    <View style={[styles.row, wrap && styles.flow]}>
+       {items.map((item, index) => (
+@@ -179,5 +181,6 @@ function MetaItemNode({
+ function IdentityItem({ kind, name }: { kind: "branch" | "project"; name: string }) {
++  const wrap = useWorkspaceRowWrap();
+   const Icon = kind === "branch" ? ThemedGitBranch : ThemedFolder;
+   return (
+-    <View style={styles.identityItem} testID={`sidebar-workspace-${kind}`}>
++    <View style={[styles.identityItem, wrap && styles.bounded]} testID={`sidebar-workspace-${kind}`}>
+       <View style={styles.identityIcon}>
+@@ -185,3 +188,3 @@ function IdentityItem({ kind, name }: { kind: "branch" | "project"; name: string
+       </View>
+-      <Text style={styles.identityText} numberOfLines={1}>
++      <Text style={styles.identityText} numberOfLines={wrap ? undefined : 1}>
+         {name}
+@@ -222,4 +225,5 @@ function LabelsItem({
+ }) {
++  const wrap = useWorkspaceRowWrap();
+   return (
+-    <View style={[styles.labels, leading && styles.labelsLeading]}>
++    <View style={[styles.labels, wrap && styles.flow, leading && styles.labelsLeading]}>
+       {labels.map((label) => (
+@@ -242,2 +246,3 @@ function LabelsItem({
+ function PullRequestItem({ hint }: { hint: PrHint }) {
++  const wrap = useWorkspaceRowWrap();
+   const { t } = useTranslation();
+@@ -269,3 +274,3 @@ function PullRequestItem({ hint }: { hint: PrHint }) {
+       onHoverOut={handleHoverOut}
+-      style={pressableItemStyle}
++      style={wrap ? wrappedItemStyle : pressableItemStyle}
+     >
+@@ -276,3 +281,3 @@ function PullRequestItem({ hint }: { hint: PrHint }) {
+       )}
+-      <Text style={isHovered ? styles.prTextHovered : styles.prText} numberOfLines={1}>
++      <Text style={[isHovered ? styles.prTextHovered : styles.prText, wrap && styles.shrink]} numberOfLines={wrap ? undefined : 1}>
+         {hint.number}
+@@ -300,2 +305,3 @@ function PullRequestItem({ hint }: { hint: PrHint }) {
+ function ChecksItem({ summary, label }: { summary: CheckSummary; label: boolean }) {
++  const wrap = useWorkspaceRowWrap();
+   const { t } = useTranslation();
+@@ -303,3 +309,3 @@ function ChecksItem({ summary, label }: { summary: CheckSummary; label: boolean
+     <View
+-      style={styles.item}
++      style={[styles.item, wrap && styles.bounded]}
+       accessibilityLabel={t(CHECK_STATE_ACCESSIBLE_KEYS[summary.state])}
+@@ -309,3 +315,3 @@ function ChecksItem({ summary, label }: { summary: CheckSummary; label: boolean
+       {label ? (
+-        <Text style={checksTextStyle(summary.state)} numberOfLines={1}>
++        <Text style={[checksTextStyle(summary.state), wrap && styles.shrink]} numberOfLines={wrap ? undefined : 1}>
+           {t(CHECK_STATE_LABEL_KEYS[summary.state])}
+@@ -338,2 +344,3 @@ const CHECK_STATE_ACCESSIBLE_KEYS = {
+ function ServiceItem({ summary }: { summary: WorkspaceServiceSummary }) {
++  const wrap = useWorkspaceRowWrap();
+   const { t } = useTranslation();
+@@ -342,3 +349,3 @@ function ServiceItem({ summary }: { summary: WorkspaceServiceSummary }) {
+     <View
+-      style={styles.serviceItem}
++      style={[styles.serviceItem, wrap && styles.bounded]}
+       accessibilityLabel={t(workspaceServiceLabelKey(summary), { name: summary.name })}
+@@ -347,3 +354,3 @@ function ServiceItem({ summary }: { summary: WorkspaceServiceSummary }) {
+       <ThemedGlobe size={META_ICON_SIZE} uniProps={unhealthy ? dangerMapping : successMapping} />
+-      <Text style={unhealthy ? styles.serviceNameUnhealthy : styles.serviceName} numberOfLines={1}>
++      <Text style={unhealthy ? styles.serviceNameUnhealthy : styles.serviceName} numberOfLines={wrap ? undefined : 1}>
+         {summary.name}
+@@ -361,2 +368,6 @@ const PR_STATE_LABEL_KEYS = {
+
++function wrappedItemStyle({ pressed }: { pressed: boolean }) {
++  return [styles.item, styles.bounded, pressed && styles.itemPressed];
++}
++
+ function pressableItemStyle({ pressed }: { pressed: boolean }) {
+@@ -366,2 +377,5 @@ function pressableItemStyle({ pressed }: { pressed: boolean }) {
+ const styles = StyleSheet.create((theme) => ({
++  bounded: { maxWidth: "100%" },
++  shrink: { flexShrink: 1 },
++  flow: { flexWrap: "wrap", rowGap: 2, maxWidth: "100%" },
+   row: {
+diff --git a/packages/app/src/components/sidebar/workspace-row-badge.tsx b/packages/app/src/components/sidebar/workspace-row-badge.tsx
+index e64ddf3..8679f92 100644
+--- a/packages/app/src/components/sidebar/workspace-row-badge.tsx
++++ b/packages/app/src/components/sidebar/workspace-row-badge.tsx
+@@ -1 +1,2 @@
++import { useWorkspaceRowWrap } from "@/contexts/workspace-row-wrap";
+ import type { WorkspaceRowBadgeTone } from "@getpaseo/plugin/client/ui";
+@@ -50,7 +51,8 @@ export function WorkspaceRowBadgeView({
+ }) {
++  const wrap = useWorkspaceRowWrap();
+   return (
+-    <View style={styles.item} accessibilityLabel={accessibilityLabel} testID={testID}>
++    <View style={[styles.item, wrap && styles.wrap]} accessibilityLabel={accessibilityLabel} testID={testID}>
+       {icon ? icon(ICON_PROPS[tone]) : null}
+       {label ? (
+-        <Text style={[styles.text, textToneStyle(tone)]} numberOfLines={1}>
++        <Text style={[styles.text, textToneStyle(tone)]} numberOfLines={wrap ? undefined : 1}>
+           {label}
+@@ -72,2 +74,3 @@ function textToneStyle(tone: WorkspaceRowBadgeTone) {
+ const styles = StyleSheet.create((theme) => ({
++  wrap: { maxWidth: "100%", flexShrink: 0 },
+   item: {
+diff --git a/packages/app/src/contexts/workspace-row-wrap.ts b/packages/app/src/contexts/workspace-row-wrap.ts
+new file mode 100644
+index 0000000..f3ab60c
+--- /dev/null
++++ b/packages/app/src/contexts/workspace-row-wrap.ts
+@@ -0,0 +1,7 @@
++import { createContext, useContext } from "react";
++
++// Shared badges also appear in compact pickers and previews. Only the sidebar opts in.
++export const WorkspaceRowWrap = createContext(false);
++export function useWorkspaceRowWrap() {
++  return useContext(WorkspaceRowWrap);
++}
+diff --git a/packages/app/src/hosts/host-badge.tsx b/packages/app/src/hosts/host-badge.tsx
+index 9b253b3..7383da7 100644
+--- a/packages/app/src/hosts/host-badge.tsx
++++ b/packages/app/src/hosts/host-badge.tsx
+@@ -1 +1,2 @@
++import { useWorkspaceRowWrap } from "@/contexts/workspace-row-wrap";
+ import { Text, View } from "react-native";
+@@ -21,5 +22,6 @@ export const HOST_BADGE_ICON_SIZE = 12;
+ export function HostBadge({ badge }: { badge: HostBadgeModel }) {
++  const wrap = useWorkspaceRowWrap();
+   return (
+     <View
+-      style={styles.badge}
++      style={[styles.badge, wrap && styles.wrap]}
+       testID={`host-badge-${badge.serverId}`}
+@@ -34,3 +36,3 @@ export function HostBadge({ badge }: { badge: HostBadgeModel }) {
+       {badge.showLabel ? (
+-        <Text style={[styles.label, labelColorStyle(badge.color)]} numberOfLines={1}>
++        <Text style={[styles.label, labelColorStyle(badge.color)]} numberOfLines={wrap ? undefined : 1}>
+           {badge.label}
+@@ -73,2 +75,3 @@ function labelColorStyle(color: HostColor) {
+ const styles = StyleSheet.create((theme) => ({
++  wrap: { maxWidth: "100%", flexShrink: 0 },
+   badge: {
+diff --git a/packages/app/src/workspace-labels/chip.tsx b/packages/app/src/workspace-labels/chip.tsx
+index 44c265d..0577395 100644
+--- a/packages/app/src/workspace-labels/chip.tsx
++++ b/packages/app/src/workspace-labels/chip.tsx
+@@ -1 +1,2 @@
++import { useWorkspaceRowWrap } from "@/contexts/workspace-row-wrap";
+ import type { ReactElement } from "react";
+@@ -34,8 +35,9 @@ export const WORKSPACE_LABEL_CHIP_INSET = SPACING[1.5];
+ export function WorkspaceLabelChip({ label }: { label: WorkspaceLabelDefinition }): ReactElement {
++  const wrap = useWorkspaceRowWrap();
+   return (
+     <View
+-      style={[styles.chip, groundStyle(label.color)]}
++      style={[styles.chip, wrap && styles.wrap, groundStyle(label.color)]}
+       testID={`workspace-label-chip-${label.name}`}
+     >
+-      <Text style={[styles.name, nameColorStyle(label.color)]} numberOfLines={1}>
++      <Text style={[styles.name, nameColorStyle(label.color)]} numberOfLines={wrap ? undefined : 1}>
+         {label.name}
+@@ -47,2 +49,3 @@ export function WorkspaceLabelChip({ label }: { label: WorkspaceLabelDefinition
+ const styles = StyleSheet.create((theme) => ({
++  wrap: { maxWidth: "100%", flexShrink: 0 },
+   chip: {
