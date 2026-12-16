@@ -1,28 +1,28 @@
-# Wrap tree
+# Multiline Sidebar
 
-Wrap tree lets long titles and metadata use more lines in Paseo's **Default view** on desktop and web. Keep the same sidebar, shortcuts, context menus, status indicators, label colors, drag ordering and display preferences.
+Multiline Sidebar lets long titles and metadata use more lines in Paseo's **Default view** on desktop and web. Keep the same sidebar, shortcuts, context menus, status indicators, label colors, drag ordering and display preferences.
 
-Use **Display preferences → Show** to choose the items on the row. Wrap tree keeps that choice and allows the visible items to flow across lines. A long machine name, branch, label or plugin badge can wrap within its own item. A host icon configured without a name stays an icon.
+Use **Display preferences → Show** to choose the items on the row. Multiline Sidebar keeps that choice and allows the visible items to flow across lines. A long machine name, branch, label or plugin badge can wrap within its own item. A host icon configured without a name stays an icon.
 
 ## Install
 
 Enable plugins on a trusted host under **Settings → Plugins** and install the plugin from Git.
 
 ```sh
-paseo plugin add git:crookedsystem/paseo-plugins:wrap-tree
+paseo plugin add git:crookedsystem/paseo-plugins:multiline-sidebar
 paseo plugin ls
 ```
 
 For a local checkout, use these commands from the repository root instead.
 
 ```sh
-cd wrap-tree
+cd multiline-sidebar
 npm ci
 npm run typecheck
 paseo plugin install "$PWD"
 ```
 
-Allow the plugin in the app and use **Settings → Sidebar → Sidebar view → Default view**. If you used the earlier custom Wrap tree view, switch back to Default view. Paseo keeps its own settings. This plugin does not migrate the earlier view's preferences or select a view for you.
+Allow the plugin in the app and use **Settings → Sidebar → Sidebar view → Default view**. If you installed the previous version under a different plugin ID, disable that copy before enabling Multiline Sidebar. The new plugin uses the default sidebar preferences and leaves your view selection unchanged.
 
 Disable the plugin to restore single-line rows. When several hosts supply this plugin, disable each active copy.
 
@@ -37,7 +37,7 @@ The native apps do not render HTML. Installing this plugin alone has no effect t
 From a clean Paseo v0.21.4 source checkout, point `PATCH` at the file in this repository.
 
 ```sh
-PATCH=/path/to/paseo-plugins/wrap-tree/native/paseo-0.21.4.patch
+PATCH=/path/to/paseo-plugins/multiline-sidebar/native/paseo-0.21.4.patch
 git apply --check "$PATCH"
 git apply "$PATCH"
 ```
@@ -48,4 +48,4 @@ Rebuild the client for the change to take effect. The patch contains modified ex
 
 1. In Default view, show a long branch, a machine name, several labels and a plugin badge. Narrow the sidebar. Check that each item fits, with its full text readable.
 2. Right-click a label and check that Paseo's workspace menu opens. Cancel a rename and switch grouping. Toggle Branch in Show, reload and check the selection persists.
-3. Disable Wrap tree. Check that the same rows return to one-line text and that the sidebar preferences stay unchanged.
+3. Disable Multiline Sidebar. Check that the same rows return to one-line text and that the sidebar preferences stay unchanged.

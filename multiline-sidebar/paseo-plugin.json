@@ -1,6 +1,6 @@
 {
-  "id": "wrap-tree",
-  "name": "Wrap tree",
+  "id": "multiline-sidebar",
+  "name": "Multiline Sidebar",
   "description": "Wrap long titles and badges in Paseo's default sidebar on desktop and web.",
   "media": [],
   "requirements": {
