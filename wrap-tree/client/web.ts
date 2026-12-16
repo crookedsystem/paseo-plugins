@@ -22,6 +22,19 @@ export function wrapWorkspaceRows() {
 
   const style = document.createElement("style");
   style.textContent = `
+    /* Override the inline zero minimum so two full-width glyphs fit before badges wrap. */
+    ${row} ${title} {
+      min-width: 2em !important;
+    }
+    /* The main row's only sibling is the 18px shortcut overlay, even when badges wrap below. */
+    ${row} :has(+ div) > div > div > ${title} {
+      max-width: calc(100% - 18px);
+    }
+    ${row} ${title} + div {
+      margin-inline-start: auto;
+      justify-content: flex-end;
+      max-width: 100%;
+    }
     ${row} ${title}, ${meta} [dir="auto"] {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
@@ -34,7 +47,7 @@ export function wrapWorkspaceRows() {
     ${meta} svg {
       flex-shrink: 0;
     }
-    ${meta}, ${chips} {
+    ${row} :has(> ${title}), ${row} ${title} + div, ${meta}, ${chips} {
       flex-wrap: wrap;
       row-gap: 2px;
     }

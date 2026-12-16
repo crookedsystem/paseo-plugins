@@ -1,33 +1,59 @@
 diff --git a/packages/app/src/components/sidebar-workspace-list.tsx b/packages/app/src/components/sidebar-workspace-list.tsx
-index 75f5989..00ee67c 100644
+index 75f5989..5ba0015 100644
 --- a/packages/app/src/components/sidebar-workspace-list.tsx
 +++ b/packages/app/src/components/sidebar-workspace-list.tsx
-@@ -1114,2 +1114,3 @@ function WorkspaceRowInner({
+@@ -11,2 +11,3 @@
+ import {
++  Platform,
+   View,
+@@ -1114,2 +1115,3 @@ function WorkspaceRowInner({
                <SidebarWorkspaceRowContent
-+                wrap
++                wrap={Platform.OS === "ios" || Platform.OS === "android"}
+                 workspace={workspace}
+diff --git a/packages/app/src/components/sidebar/sidebar-status-list.tsx b/packages/app/src/components/sidebar/sidebar-status-list.tsx
+--- a/packages/app/src/components/sidebar/sidebar-status-list.tsx
++++ b/packages/app/src/components/sidebar/sidebar-status-list.tsx
+@@ -18,3 +18,3 @@
+ import { useTranslation } from "react-i18next";
+-import { View, Text } from "react-native";
++import { Platform, View, Text } from "react-native";
+ import type { GestureType } from "react-native-gesture-handler";
+@@ -1066,2 +1066,3 @@
+               <SidebarWorkspaceRowContent
++                wrap={Platform.OS === "ios" || Platform.OS === "android"}
                  workspace={workspace}
 diff --git a/packages/app/src/components/sidebar/sidebar-workspace-row-content.tsx b/packages/app/src/components/sidebar/sidebar-workspace-row-content.tsx
-index eaf0139..4e31e5c 100644
 --- a/packages/app/src/components/sidebar/sidebar-workspace-row-content.tsx
 +++ b/packages/app/src/components/sidebar/sidebar-workspace-row-content.tsx
-@@ -31,2 +31,3 @@ import {
+@@ -31,2 +31,3 @@
  } from "@/components/sidebar/workspace-trailing";
 +import { WorkspaceRowWrap } from "@/contexts/workspace-row-wrap";
  import { useAppSettings } from "@/hooks/use-settings";
-@@ -160,2 +161,3 @@ export type SidebarWorkspaceRowSubject = Pick<
+@@ -160,2 +161,3 @@
  export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowContent({
 +  wrap = false,
    workspace,
-@@ -179,2 +181,3 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
+@@ -179,2 +181,3 @@
  }: {
 +  wrap?: boolean;
    workspace: SidebarWorkspaceRowSubject;
-@@ -260,3 +263,3 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
-                 style={titleStyle}
+@@ -254,3 +257,3 @@
+         <View style={styles.workspaceContentColumn}>
+-          <View style={styles.workspaceTitleRow}>
++          <View style={[styles.workspaceTitleRow, wrap && !titleEditor && styles.wrapLine]}>
+             {titleEditor ? (
+@@ -259,4 +262,4 @@
+               <Text
+-                style={titleStyle}
 -                numberOfLines={1}
++                style={[titleStyle, wrap && styles.wrapTitle]}
 +                numberOfLines={wrap ? undefined : 1}
                  testID={`sidebar-workspace-title-${workspace.workspaceKey}`}
-@@ -275,11 +278,13 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
+@@ -267,2 +270,3 @@
+             <WorkspaceTitleTrailing
++              wrap={wrap && !titleEditor}
+               workspaceKey={workspace.workspaceKey}
+@@ -275,11 +279,13 @@
            <View style={metaStyle}>
 -            <WorkspaceMetaRow
 -              currentBranch={workspace.currentBranch}
@@ -50,6 +76,25 @@ index eaf0139..4e31e5c 100644
 +              />
 +            </WorkspaceRowWrap.Provider>
            </View>
+@@ -335,2 +341,3 @@
+ function WorkspaceTitleTrailing({
++  wrap,
+   workspaceKey,
+@@ -340,2 +347,3 @@
+ }: {
++  wrap: boolean;
+   workspaceKey: string;
+@@ -347,3 +355,3 @@
+   return (
+-    <View style={styles.workspaceTitleTrailing}>
++    <View style={[styles.workspaceTitleTrailing, wrap && styles.wrapLine, wrap && styles.wrapTrailing]}>
+       {showWaitingCount && waitingOn > 0 ? (
+@@ -776,2 +784,5 @@
+   },
++  wrapLine: { flexWrap: "wrap", rowGap: 2 },
++  wrapTitle: { minWidth: theme.fontSize.base * 2 },
++  wrapTrailing: { maxWidth: "100%", marginLeft: "auto", justifyContent: "flex-end" },
+   workspaceTitleRow: {
 diff --git a/packages/app/src/components/sidebar/workspace-meta-row/index.tsx b/packages/app/src/components/sidebar/workspace-meta-row/index.tsx
 index 3c01007..e4859e1 100644
 --- a/packages/app/src/components/sidebar/workspace-meta-row/index.tsx

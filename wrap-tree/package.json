@@ -6,7 +6,9 @@
     "paseo-plugin.json",
     "OVERVIEW.md",
     "index.client.tsx",
-    "client"
+    "client",
+    "native/paseo-0.21.4.patch",
+    "native/LICENSE"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit"
